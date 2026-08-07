@@ -35,12 +35,12 @@ import (
 
 func newDB(dBNum DBNum) (*DB, error) {
 	d, e := NewDB(Options{
-		DBNo:                    dBNum,
-		InitIndicator:           "",
-		TableNameSeparator:      "|",
-		KeySeparator:            "|",
-		DisableCVLCheck:         true,
-		ForceNewRedisConnection: true,
+		DBNo:               dBNum,
+		MDBName:            hostDBName,
+		InitIndicator:      "",
+		TableNameSeparator: "|",
+		KeySeparator:       "|",
+		DisableCVLCheck:    true,
 	})
 	return d, e
 }

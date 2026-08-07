@@ -20,13 +20,11 @@
 package db
 
 import (
-	"context"
-	"fmt"
 	"reflect"
 	"sync"
 	"time"
 
-	"github.com/redis/go-redis/v9"
+	"github.com/go-redis/redis/v7"
 )
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -103,12 +101,11 @@ type Stats struct {
 }
 
 type DBStats struct {
-	Name           string           `json:"name"`
-	AllTables      Stats            `json:"all-tables"`
-	AllMaps        Stats            `json:"all-maps"`
-	Tables         map[string]Stats `json:"tables,omitempty"`
-	Maps           map[string]Stats `json:"maps,omitempty"`
-	RedisPoolStats redis.PoolStats  `json:"redis-pool-stats,omitempty"`
+	Name      string           `json:"name"`
+	AllTables Stats            `json:"all-tables"`
+	AllMaps   Stats            `json:"all-maps"`
+	Tables    map[string]Stats `json:"tables,omitempty"`
+	Maps      map[string]Stats `json:"maps,omitempty"`
 }
 
 type DBGlobalStats struct {
@@ -120,12 +117,6 @@ type DBGlobalStats struct {
 	NewPeak time.Duration `json:"peak-new-time,omitempty"`
 
 	ZeroGetHits uint `json:"zero-get-ops-db"`
-
-	// Redis Stats
-
-	CurTransactionalClients            uint `json:"cur-transactional-clients,omitempty"`
-	TotalPoolClientsRequested          uint `json:"total-pool-clients-requested,omitempty"`
-	TotalTransactionalClientsRequested uint `json:"total-transactional-clients-requested,omitempty"`
 
 	// TableStats are being collected (true)
 
@@ -168,22 +159,6 @@ func (d *DB) GetStats() *DBStats {
 }
 
 ////////////////////////////////////////////////////////////////////////////////
-//  Utility Function to create and return Redis Config DB client              //
-////////////////////////////////////////////////////////////////////////////////
-
-func NewRedisConfigDBClient() (*redis.Client, error) {
-	client := RedisClient(ConfigDB)
-
-	if client == nil {
-		return nil, fmt.Errorf("Cannot create Redis Config DB client.")
-	}
-	if _, err := client.Ping(context.Background()).Result(); err != nil {
-		return nil, err
-	}
-	return client, nil
-}
-
-////////////////////////////////////////////////////////////////////////////////
 //  Internal Functions                                                        //
 ////////////////////////////////////////////////////////////////////////////////
 
@@ -221,11 +196,9 @@ func (stats *DBGlobalStats) getStats() (*DBGlobalStats, error) {
 
 	mutexDBGlobalStats.Lock()
 
-	rcmCounters := RedisClientManagerCounters()
 	dbGlobalStats = *stats
 	for dbnum, db := range stats.Databases {
-		name := DBNum(dbnum).String()
-		dbGlobalStats.Databases[dbnum].Name = name
+		dbGlobalStats.Databases[dbnum].Name = DBNum(dbnum).String()
 
 		dbGlobalStats.Databases[dbnum].Tables = make(map[string]Stats, len(db.Tables))
 		for name, table := range db.Tables {
@@ -235,10 +208,6 @@ func (stats *DBGlobalStats) getStats() (*DBGlobalStats, error) {
 		dbGlobalStats.Databases[dbnum].Maps = make(map[string]Stats, len(db.Maps))
 		for name, mAP := range db.Maps {
 			dbGlobalStats.Databases[dbnum].Maps[name] = mAP
-		}
-
-		if poolStats := rcmCounters.PoolStatsPerDB[name]; poolStats != nil {
-			dbGlobalStats.Databases[dbnum].RedisPoolStats = *poolStats
 		}
 	}
 
@@ -252,11 +221,6 @@ func (stats *DBGlobalStats) getStatsTotals() (uint, time.Duration, time.Duration
 	var timetotal, peak time.Duration
 
 	mutexDBGlobalStats.Lock()
-
-	rcmCounters := RedisClientManagerCounters()
-	stats.CurTransactionalClients = uint(rcmCounters.CurTransactionalClients)
-	stats.TotalPoolClientsRequested = uint(rcmCounters.TotalPoolClientsRequested)
-	stats.TotalTransactionalClientsRequested = uint(rcmCounters.TotalTransactionalClientsRequested)
 
 	for _, db := range stats.Databases {
 
@@ -528,7 +492,7 @@ func (config *DBStatsConfig) handleReconfigureSignal() error {
 ////////////////////////////////////////////////////////////////////////////////
 
 func (config *DBStatsConfig) readFromDB() error {
-	fields, e := readRedis("TRANSLIB_DB|default")
+	fields, e := readRedis("TRANSLIB_DB|default", "host")
 	if e != nil {
 		config.TimeStats = defaultDBStatsConfig.TimeStats
 		config.TableStats = defaultDBStatsConfig.TableStats
@@ -558,11 +522,34 @@ func (config *DBStatsConfig) readFromDB() error {
 //  Utility Function to read Redis DB                                         //
 ////////////////////////////////////////////////////////////////////////////////
 
-func readRedis(key string) (map[string]string, error) {
-	client := RedisClient(ConfigDB)
-	defer CloseRedisClient(client)
+func readRedis(key string, multiDbName string) (map[string]string, error) {
 
-	fields, e := client.HGetAll(context.Background(), key).Result()
+	ipAddr := DefaultRedisLocalTCPEP
+	dbId := int(ConfigDB)
+	dbPassword := ""
+	if dbInstName := getDBInstName(ConfigDB); dbInstName != "" {
+		// Appending the namespace along with DBName
+		dbInstName = dbInstName + "." + multiDbName
+
+		if isDbInstPresent(dbInstName) {
+			ipAddr = getDbTcpAddr(dbInstName)
+			dbId = getDbId(dbInstName)
+			dbPassword = getDbPassword(dbInstName)
+		}
+	}
+
+	client := redis.NewClient(&redis.Options{
+		Network:     "tcp",
+		Addr:        ipAddr,
+		Password:    dbPassword,
+		DB:          dbId,
+		DialTimeout: 0,
+		PoolSize:    1,
+	})
+
+	fields, e := client.HGetAll(key).Result()
+
+	client.Close()
 
 	return fields, e
 }

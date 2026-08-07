@@ -28,11 +28,11 @@ var hValue = map[string]string{"a": "1", "b": "2"}
 
 func newEnableCVLDB(dBNum DBNum) (*DB, error) {
 	d, e := NewDB(Options{
-		DBNo:                    dBNum,
-		InitIndicator:           "",
-		TableNameSeparator:      "|",
-		KeySeparator:            "|",
-		ForceNewRedisConnection: false,
+		DBNo:               dBNum,
+		MDBName:            hostDBName,
+		InitIndicator:      "",
+		TableNameSeparator: "|",
+		KeySeparator:       "|",
 	})
 	return d, e
 }

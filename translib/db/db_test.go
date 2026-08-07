@@ -20,16 +20,14 @@
 package db
 
 import (
-	"context"
 	"fmt"
 	"os"
 	"reflect"
 	"strconv"
-	"sync"
 	"testing"
 	"time"
 
-	"github.com/redis/go-redis/v9"
+	"github.com/go-redis/redis/v7"
 )
 
 var dbConfig = `
@@ -117,27 +115,27 @@ var dbOnC *DB
 
 func newReadOnlyDB(dBNum DBNum) (*DB, error) {
 	d, e := NewDB(Options{
-		DBNo:                    dBNum,
-		InitIndicator:           "",
-		TableNameSeparator:      "|",
-		KeySeparator:            "|",
-		DisableCVLCheck:         true,
-		IsWriteDisabled:         true,
-		ForceNewRedisConnection: false,
+		DBNo:               dBNum,
+		MDBName:            hostDBName,
+		InitIndicator:      "",
+		TableNameSeparator: "|",
+		KeySeparator:       "|",
+		DisableCVLCheck:    true,
+		IsWriteDisabled:    true,
 	})
 	return d, e
 }
 
 func newOnCDB(dBNum DBNum) (*DB, error) {
 	d, e := NewDB(Options{
-		DBNo:                    dBNum,
-		InitIndicator:           "",
-		TableNameSeparator:      "|",
-		KeySeparator:            "|",
-		DisableCVLCheck:         true,
-		IsWriteDisabled:         true,
-		IsOnChangeEnabled:       true,
-		ForceNewRedisConnection: true,
+		DBNo:               dBNum,
+		MDBName:            hostDBName,
+		InitIndicator:      "",
+		TableNameSeparator: "|",
+		KeySeparator:       "|",
+		DisableCVLCheck:    true,
+		IsWriteDisabled:    true,
+		IsOnChangeEnabled:  true,
 	})
 	return d, e
 }
@@ -146,10 +144,10 @@ func newOnCDB(dBNum DBNum) (*DB, error) {
 // whne the test case ends.
 func setupTestData(t *testing.T, redis *redis.Client, data map[string]map[string]interface{}) {
 	keys := make([]string, 0, len(data))
-	t.Cleanup(func() { redis.Del(context.Background(), keys...) })
+	t.Cleanup(func() { redis.Del(keys...) })
 	for k, v := range data {
 		keys = append(keys, k)
-		if _, err := redis.HMSet(context.Background(), k, v).Result(); err != nil {
+		if _, err := redis.HMSet(k, v).Result(); err != nil {
 			t.Fatalf("HMSET %s failed; err=%v", k, err)
 		}
 	}
@@ -230,30 +228,6 @@ func TestMain(m *testing.M) {
 
 /*
 
-1.  Create, and close a DB connection. (NewDB(), DeleteDB())
-
-*/
-
-func TestNewDB(t *testing.T) {
-
-	d, e := NewDB(Options{
-		DBNo:                    ConfigDB,
-		InitIndicator:           "",
-		TableNameSeparator:      "|",
-		KeySeparator:            "|",
-		DisableCVLCheck:         true,
-		ForceNewRedisConnection: false,
-	})
-
-	if d == nil {
-		t.Errorf("NewDB() fails e = %v", e)
-	} else if e = d.DeleteDB(); e != nil {
-		t.Errorf("DeleteDB() fails e = %v", e)
-	}
-}
-
-/*
-
 2.  Get an entry (GetEntry())
 3.  Set an entry without Transaction (SetEntry())
 4.  Delete an entry without Transaction (DeleteEntry())
@@ -267,12 +241,12 @@ func TestNoTransaction(t *testing.T) {
 	var pid int = os.Getpid()
 
 	d, e := NewDB(Options{
-		DBNo:                    ConfigDB,
-		InitIndicator:           "",
-		TableNameSeparator:      "|",
-		KeySeparator:            "|",
-		DisableCVLCheck:         true,
-		ForceNewRedisConnection: false,
+		DBNo:               ConfigDB,
+		MDBName:            hostDBName,
+		InitIndicator:      "",
+		TableNameSeparator: "|",
+		KeySeparator:       "|",
+		DisableCVLCheck:    true,
 	})
 
 	if d == nil {
@@ -334,12 +308,12 @@ func TestTable(t *testing.T) {
 	var pid int = os.Getpid()
 
 	d, e := NewDB(Options{
-		DBNo:                    ConfigDB,
-		InitIndicator:           "",
-		TableNameSeparator:      "|",
-		KeySeparator:            "|",
-		DisableCVLCheck:         true,
-		ForceNewRedisConnection: false,
+		DBNo:               ConfigDB,
+		MDBName:            hostDBName,
+		InitIndicator:      "",
+		TableNameSeparator: "|",
+		KeySeparator:       "|",
+		DisableCVLCheck:    true,
 	})
 
 	if d == nil {
@@ -519,12 +493,12 @@ func TestTransactionCacheWithDBContentKeysPattern(t *testing.T) {
 	var pid int = os.Getpid()
 
 	d, e := NewDB(Options{
-		DBNo:                    ConfigDB,
-		InitIndicator:           "",
-		TableNameSeparator:      "|",
-		KeySeparator:            "|",
-		DisableCVLCheck:         true,
-		ForceNewRedisConnection: true,
+		DBNo:               ConfigDB,
+		MDBName:            hostDBName,
+		InitIndicator:      "",
+		TableNameSeparator: "|",
+		KeySeparator:       "|",
+		DisableCVLCheck:    true,
 	})
 
 	if d == nil {
@@ -617,12 +591,12 @@ func TestTransactionCacheMultiKeysPattern(t *testing.T) {
 	var pid int = os.Getpid()
 
 	d, e := NewDB(Options{
-		DBNo:                    ConfigDB,
-		InitIndicator:           "",
-		TableNameSeparator:      "|",
-		KeySeparator:            "|",
-		DisableCVLCheck:         true,
-		ForceNewRedisConnection: true,
+		DBNo:               ConfigDB,
+		MDBName:            hostDBName,
+		InitIndicator:      "",
+		TableNameSeparator: "|",
+		KeySeparator:       "|",
+		DisableCVLCheck:    true,
 	})
 
 	if d == nil {
@@ -715,12 +689,12 @@ func TestTransactionCacheWithDBContentKeys(t *testing.T) {
 	var pid int = os.Getpid()
 
 	d, e := NewDB(Options{
-		DBNo:                    ConfigDB,
-		InitIndicator:           "",
-		TableNameSeparator:      "|",
-		KeySeparator:            "|",
-		DisableCVLCheck:         true,
-		ForceNewRedisConnection: true,
+		DBNo:               ConfigDB,
+		MDBName:            hostDBName,
+		InitIndicator:      "",
+		TableNameSeparator: "|",
+		KeySeparator:       "|",
+		DisableCVLCheck:    true,
 	})
 
 	if d == nil {
@@ -792,12 +766,12 @@ func TestTransactionCacheWithDBContentDel(t *testing.T) {
 	var pid int = os.Getpid()
 
 	d, e := NewDB(Options{
-		DBNo:                    ConfigDB,
-		InitIndicator:           "",
-		TableNameSeparator:      "|",
-		KeySeparator:            "|",
-		DisableCVLCheck:         true,
-		ForceNewRedisConnection: true,
+		DBNo:               ConfigDB,
+		MDBName:            hostDBName,
+		InitIndicator:      "",
+		TableNameSeparator: "|",
+		KeySeparator:       "|",
+		DisableCVLCheck:    true,
 	})
 
 	if d == nil {
@@ -867,12 +841,12 @@ func TestTransactionCacheWithDBContentDelFields(t *testing.T) {
 	var pid int = os.Getpid()
 
 	d, e := NewDB(Options{
-		DBNo:                    ConfigDB,
-		InitIndicator:           "",
-		TableNameSeparator:      "|",
-		KeySeparator:            "|",
-		DisableCVLCheck:         true,
-		ForceNewRedisConnection: true,
+		DBNo:               ConfigDB,
+		MDBName:            hostDBName,
+		InitIndicator:      "",
+		TableNameSeparator: "|",
+		KeySeparator:       "|",
+		DisableCVLCheck:    true,
 	})
 
 	if d == nil {
@@ -949,12 +923,12 @@ func TestTransactionCacheWithDBContentMod(t *testing.T) {
 	var pid int = os.Getpid()
 
 	d, e := NewDB(Options{
-		DBNo:                    ConfigDB,
-		InitIndicator:           "",
-		TableNameSeparator:      "|",
-		KeySeparator:            "|",
-		DisableCVLCheck:         true,
-		ForceNewRedisConnection: true,
+		DBNo:               ConfigDB,
+		MDBName:            hostDBName,
+		InitIndicator:      "",
+		TableNameSeparator: "|",
+		KeySeparator:       "|",
+		DisableCVLCheck:    true,
 	})
 
 	if d == nil {
@@ -1030,12 +1004,12 @@ func TestTransactionCacheWithDBContentSet(t *testing.T) {
 	var pid int = os.Getpid()
 
 	d, e := NewDB(Options{
-		DBNo:                    ConfigDB,
-		InitIndicator:           "",
-		TableNameSeparator:      "|",
-		KeySeparator:            "|",
-		DisableCVLCheck:         true,
-		ForceNewRedisConnection: true,
+		DBNo:               ConfigDB,
+		MDBName:            hostDBName,
+		InitIndicator:      "",
+		TableNameSeparator: "|",
+		KeySeparator:       "|",
+		DisableCVLCheck:    true,
 	})
 
 	if d == nil {
@@ -1099,17 +1073,156 @@ func TestTransactionCacheWithDBContentSet(t *testing.T) {
 	}
 }
 
+func TestNewDB(t *testing.T) {
+	//NewDB create a connection in multiple DBs function test
+	dbname := []string{"host", "asic0", "asic1", "asic2", "asic3"}
+	//dbname := GetMultiDbNames()
+	//mdb := make(map[string]*redis.Client)
+	mdb := make(map[string]string)
+	for _, name := range dbname {
+		d, e := NewDB(Options{
+			DBNo:               ConfigDB,
+			MDBName:            name,
+			InitIndicator:      "",
+			TableNameSeparator: "|",
+			KeySeparator:       "|",
+			DisableCVLCheck:    true,
+		})
+		if d == nil {
+			t.Errorf("NewDB() fails e = %v", e)
+		}
+		mdb[name] = ClientToString(d.client)
+		if e = d.DeleteDB(); e != nil {
+			t.Errorf("DeleteDB() fails e = %v", e)
+		}
+	}
+	fmt.Println("TestNewDB executing....", mdb)
+	for dbName, _ := range mdb {
+		fmt.Printf("dbName type dbName = %T mdb[dbName] = %T, value of %s is mdb[dbname] = %v\n", dbName, mdb[dbName], dbname, mdb[dbName])
+		t.Run("Connection_"+dbName, func(t *testing.T) {
+			switch dbName {
+			case "host":
+				t.Run("HostConnection", func(t *testing.T) {
+					//Redis</var/run/redis0/redis.sock db:4>
+					if mdb[dbName] != "Redis</var/run/redis/redis.sock db:4>" {
+						t.Error("NewDB() fails in host connection")
+					}
+				})
+			case "asic0":
+				t.Run("Asic0Connection", func(t *testing.T) {
+					if mdb[dbName] != "Redis</var/run/redis0/redis.sock db:4>" {
+						t.Error("NewDB() fails in asic0 connection")
+					}
+				})
+			case "asic1":
+				t.Run("Asic1Connection", func(t *testing.T) {
+					if mdb[dbName] != "Redis</var/run/redis1/redis.sock db:4>" {
+						t.Error("NewDB() fails in asic1 connection")
+					}
+				})
+			case "asic2":
+				t.Run("Asic2Connection", func(t *testing.T) {
+					if mdb[dbName] != "Redis</var/run/redis2/redis.sock db:4>" {
+						t.Error("NewDB() fails in asic2 connection")
+					}
+				})
+			case "asic3":
+				t.Run("Asic3Connection", func(t *testing.T) {
+					if mdb[dbName] != "Redis</var/run/redis3/redis.sock db:4>" {
+						t.Error("NewDB() fails in asic3 connection")
+					}
+				})
+			default:
+				t.Errorf("Unexpected database name: %s", dbName)
+			}
+		})
+	}
+}
+
+func TestGetNumAsic(t *testing.T) {
+	AsicNum := getNumAsic()
+	if AsicNum != 4 {
+		t.Errorf("GetNumAsic is less than 4 and AsicNum value is %v", AsicNum)
+	}
+	fmt.Printf("GetNumAsic is executing... AsicNum=%d\n", AsicNum) //has to remove this print
+}
+
+func TestGetMultiDbNames(t *testing.T) {
+	multiDbNames := GetMultiDbNames()
+	t.Run("Mutli Database name host", func(t *testing.T) {
+		if multiDbNames[0] != "host" {
+			t.Error("Error in GetMultiDbNames")
+		}
+	})
+	fmt.Printf("GetMultiDbNames is executing...mutiDbNames=%v\n", multiDbNames) //has to remove this print
+}
+
+func TestInitAllDbs(t *testing.T) {
+	initAllDbs()
+}
+
+func TestLoadGlobalDatabase(t *testing.T) {
+	globalDatabase := loadGlobalDatabase("/var/run/redis/sonic-db/database_global.json")
+	for _, dbName := range GetMultiDbNames() {
+		t.Run("Loading global database on "+dbName, func(t *testing.T) {
+			fmt.Printf("Loading global database on %s and value of %v and type is %T", dbName, globalDatabase[dbName], globalDatabase[dbName])
+			switch dbName {
+			case "host":
+				t.Run("Host Database", func(t *testing.T) {
+					if globalDatabase[dbName] != "/var/run/redis/sonic-db/../../redis/sonic-db/database_config.json" {
+						t.Errorf("Error in loading host database %s", dbName)
+					}
+				})
+			case "asic0":
+				t.Run("Asic0 Database", func(t *testing.T) {
+					if globalDatabase[dbName] != "/var/run/redis/sonic-db/../../redis0/sonic-db/database_config.json" {
+						t.Errorf("Error in loading asic0  database %s", dbName)
+					}
+				})
+			case "asic1":
+				t.Run("Asic1 Database", func(t *testing.T) {
+					if globalDatabase[dbName] != "/var/run/redis/sonic-db/../../redis1/sonic-db/database_config.json" {
+						t.Errorf("Error in loading asic1 database %s", dbName)
+					}
+				})
+			case "asic2":
+				t.Run("Asic2 Database", func(t *testing.T) {
+					if globalDatabase[dbName] != "/var/run/redis/sonic-db/../../redis2/sonic-db/database_config.json" {
+						t.Errorf("Error in loading asic2 database %s", dbName)
+					}
+				})
+			case "asic3":
+				t.Run("Asic3 Database", func(t *testing.T) {
+					if globalDatabase[dbName] != "/var/run/redis/sonic-db/../../redis3/sonic-db/database_config.json" {
+						t.Errorf("Error in loading asic3 database %s", dbName)
+					}
+				})
+			default:
+				t.Errorf("Unexpected database name: %s", dbName)
+			}
+		})
+	}
+}
+
+func ClientToString(client *redis.Client) string {
+	options := client.Options()
+	addr := options.Addr
+	db := options.DB
+
+	return fmt.Sprintf("Redis<%s db:%d>", addr, db)
+}
+
 func testTransactionCache(t *testing.T, transRun TransRun) {
 
 	var pid int = os.Getpid()
 
 	d, e := NewDB(Options{
-		DBNo:                    ConfigDB,
-		InitIndicator:           "",
-		TableNameSeparator:      "|",
-		KeySeparator:            "|",
-		DisableCVLCheck:         true,
-		ForceNewRedisConnection: true,
+		DBNo:               ConfigDB,
+		MDBName:            hostDBName,
+		InitIndicator:      "",
+		TableNameSeparator: "|",
+		KeySeparator:       "|",
+		DisableCVLCheck:    true,
 	})
 
 	if d == nil {
@@ -1379,6 +1492,7 @@ func testTransaction(t *testing.T, transRun TransRun) {
 
 	d, e := NewDB(Options{
 		DBNo:               ConfigDB,
+		MDBName:            hostDBName,
 		InitIndicator:      "",
 		TableNameSeparator: "|",
 		KeySeparator:       "|",
@@ -1486,12 +1600,12 @@ func testTransaction(t *testing.T, transRun TransRun) {
 	switch transRun {
 	case TransRunFailWatchKeys, TransRunFailTable:
 		d2, e2 := NewDB(Options{
-			DBNo:                    ConfigDB,
-			InitIndicator:           "",
-			TableNameSeparator:      "|",
-			KeySeparator:            "|",
-			DisableCVLCheck:         true,
-			ForceNewRedisConnection: true,
+			DBNo:               ConfigDB,
+			MDBName:            hostDBName,
+			InitIndicator:      "",
+			TableNameSeparator: "|",
+			KeySeparator:       "|",
+			DisableCVLCheck:    true,
 		})
 
 		if e2 != nil {
@@ -1541,12 +1655,12 @@ func TestMap(t *testing.T) {
 	var pid int = os.Getpid()
 
 	d, e := NewDB(Options{
-		DBNo:                    ConfigDB,
-		InitIndicator:           "",
-		TableNameSeparator:      "|",
-		KeySeparator:            "|",
-		DisableCVLCheck:         true,
-		ForceNewRedisConnection: false,
+		DBNo:               ConfigDB,
+		MDBName:            hostDBName,
+		InitIndicator:      "",
+		TableNameSeparator: "|",
+		KeySeparator:       "|",
+		DisableCVLCheck:    true,
 	})
 
 	if d == nil {
@@ -1586,12 +1700,12 @@ func TestSubscribe(t *testing.T) {
 	var hSetCalled, hDelCalled, delCalled bool
 
 	d, e := NewDB(Options{
-		DBNo:                    ConfigDB,
-		InitIndicator:           "",
-		TableNameSeparator:      "|",
-		KeySeparator:            "|",
-		DisableCVLCheck:         true,
-		ForceNewRedisConnection: true,
+		DBNo:               ConfigDB,
+		MDBName:            hostDBName,
+		InitIndicator:      "",
+		TableNameSeparator: "|",
+		KeySeparator:       "|",
+		DisableCVLCheck:    true,
 	})
 
 	if (d == nil) || (e != nil) {
@@ -1615,15 +1729,15 @@ func TestSubscribe(t *testing.T) {
 		}})
 
 	s, e := SubscribeDB(Options{
-		DBNo:                    ConfigDB,
-		InitIndicator:           "",
-		TableNameSeparator:      "|",
-		KeySeparator:            "|",
-		DisableCVLCheck:         true,
-		ForceNewRedisConnection: true,
+		DBNo:               ConfigDB,
+		MDBName:            hostDBName,
+		InitIndicator:      "",
+		TableNameSeparator: "|",
+		KeySeparator:       "|",
+		DisableCVLCheck:    true,
 	}, skeys, func(s *DB,
 		skey *SKey, key *Key,
-		event SEvent) error {
+		event SEvent, dbName string) error {
 		switch event {
 		case SEventHSet:
 			hSetCalled = true
@@ -1658,505 +1772,5 @@ func TestSubscribe(t *testing.T) {
 
 	if e = d.DeleteDB(); e != nil {
 		t.Errorf("DeleteDB() fails e = %v", e)
-	}
-}
-
-func TestCreateRedisClient(t *testing.T) {
-	tests := []struct {
-		name string
-		db   DBNum
-	}{
-		{
-			name: "ValidDB",
-			db:   ConfigDB,
-		},
-		{
-			name: "NonexistentDB",
-			db:   12,
-		},
-		{
-			name: "InvalidDB",
-			db:   MaxDB,
-		},
-	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			rc := createRedisClient(test.db, 1)
-			if rc == nil {
-				t.Fatal("Nil client returned!")
-			}
-		})
-	}
-}
-
-func TestRedisClient(t *testing.T) {
-	tests := []struct {
-		name  string
-		db    DBNum
-		valid bool
-	}{
-		{
-			name:  "ValidDB",
-			db:    ConfigDB,
-			valid: true,
-		},
-		{
-			name:  "NonexistentDB",
-			db:    12,
-			valid: false,
-		},
-		{
-			name:  "InvalidDB",
-			db:    MaxDB,
-			valid: false,
-		},
-	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			rc := RedisClient(test.db)
-			if test.valid == (rc == nil) {
-				t.Fatalf("Test expected valid=%v but got rc=%v", test.valid, rc)
-			}
-		})
-	}
-}
-
-func TestTransactionalRedisClient(t *testing.T) {
-	tests := []struct {
-		name  string
-		db    DBNum
-		valid bool
-	}{
-		{
-			name:  "ValidDB",
-			db:    ConfigDB,
-			valid: true,
-		},
-		{
-			name:  "NonexistentDB",
-			db:    12,
-			valid: false,
-		},
-		{
-			name:  "InvalidDB",
-			db:    MaxDB,
-			valid: false,
-		},
-	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			rc := TransactionalRedisClient(test.db)
-			if test.valid == (rc == nil) {
-				t.Fatalf("Test expected valid=%v but got rc=%v", test.valid, rc)
-			}
-		})
-	}
-}
-
-func TestCloseRedisClient(t *testing.T) {
-	tests := []struct {
-		name   string
-		client *redis.Client
-		closed bool
-	}{
-		{
-			name:   "ValidRedisClient",
-			client: RedisClient(ConfigDB),
-			closed: false,
-		},
-		{
-			name:   "NonexistentRedisClient",
-			client: RedisClient(12),
-			closed: false,
-		},
-		{
-			name:   "InvalidRedisClient",
-			client: RedisClient(MaxDB),
-			closed: false,
-		},
-		{
-			name:   "ValidRedisClientForTransaction",
-			client: TransactionalRedisClient(ConfigDB),
-			closed: true,
-		},
-		{
-			name:   "NonexistentRedisClientForTransaction",
-			client: TransactionalRedisClient(12),
-			closed: true,
-		},
-		{
-			name:   "InvalidRedisClientForTransaction",
-			client: TransactionalRedisClient(MaxDB),
-			closed: true,
-		},
-	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			if err := CloseRedisClient(test.client); err != nil {
-				t.Fatalf("Failed to close Redis client: %v", err)
-			}
-
-			if test.client != nil {
-				// The client should only be closed for transactional clients
-				_, err := test.client.Ping(context.Background()).Result()
-				/* This if case is added because connections close status changes based on usePools"*/
-				if (test.name == "ValidRedisClient") && (*usePools == false) {
-					if (err == nil) == !test.closed {
-						t.Fatalf("Expected client closed=%v, but got err=%v", test.closed, err)
-					}
-				} else {
-					if (err == nil) == test.closed {
-						t.Fatalf("Expected client closed=%v, but got err=%v", test.closed, err)
-					}
-				}
-			}
-		})
-	}
-
-	// Test double close behavior
-	t.Run("DoubleCloseClient", func(t *testing.T) {
-		client := TransactionalRedisClient(ConfigDB)
-		if err := CloseRedisClient(client); err != nil {
-			t.Fatalf("Failed to close redis client on the first attempt: %v", err)
-		}
-		if err := CloseRedisClient(client); err == nil {
-			t.Fatalf("Second close attempt did not return an error!")
-		}
-	})
-}
-
-func TestIsTransactionalClient(t *testing.T) {
-	tests := []struct {
-		name          string
-		client        *redis.Client
-		transactional bool
-	}{
-		{
-			name:          "NonTransactionalRedisClient",
-			client:        RedisClient(ConfigDB),
-			transactional: false,
-		},
-		{
-			name:          "TransactionalRedisClient",
-			client:        TransactionalRedisClient(ConfigDB),
-			transactional: true,
-		},
-		{
-			name:          "NilRedisClient",
-			client:        nil,
-			transactional: false,
-		},
-	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			tc := IsTransactionalClient(test.client)
-			if (test.name == "NonTransactionalRedisClient") && (*usePools == false) {
-				if tc == test.transactional {
-					t.Fatalf("Invalid response from IsTransactionalClient! for NonTransactionalRedisClient with usePools as false - got:%v want:%v", tc, !test.transactional)
-				}
-
-			} else {
-
-				if tc != test.transactional {
-					t.Fatalf("Invalid response from IsTransactionalClient! got:%v want:%v", tc, test.transactional)
-				}
-			}
-		})
-	}
-}
-
-func TestConnectionPoolDisable(t *testing.T) {
-	origUsePools := *usePools
-	*usePools = false
-	defer func() { *usePools = origUsePools }()
-	client := RedisClient(ConfigDB)
-	defer CloseRedisClient(client)
-
-	if err := client.Ping(context.Background()).Err(); err != nil {
-		t.Fatalf("Failed to create client: %v", err)
-	}
-	if ps := client.Options().PoolSize; ps != 1 {
-		t.Fatalf("Incorrect pool size: %v", ps)
-	}
-}
-
-func TestNilRCM(t *testing.T) {
-	var client *redis.Client
-
-	rcm = nil
-	client = RedisClient(ConfigDB)
-	if rcm == nil {
-		t.Fatal("RCM is still nil!")
-	}
-	if client == nil {
-		t.Fatalf("Invalid return value for GetRedisClient: %v", client)
-	}
-
-	client = nil
-	rcm = nil
-	client = TransactionalRedisClient(ConfigDB)
-	if rcm == nil {
-		t.Fatal("RCM is still nil!")
-	}
-	if client == nil {
-		t.Fatalf("Invalid return value for GetRedisClientForTransaction: %v", client)
-	}
-
-	rcm = nil
-	if err := CloseRedisClient(client); err == nil {
-		t.Fatalf("CloseRedisClient did not return an error!")
-	}
-}
-
-func TestRedisCounters(t *testing.T) {
-	t.Logf("usePools is %v", *usePools)
-	if *usePools {
-		// Reset RCM
-		rcm = nil
-		initializeRedisClientManager()
-
-		if ctc := rcm.curTransactionalClients.Load(); ctc != 0 {
-			t.Fatalf("RCM curTransactionalClients expected=%v, got=%v", 0, ctc)
-		}
-		if trcr := rcm.totalPoolClientsRequested.Load(); trcr != 0 {
-			t.Fatalf("RCM totalPoolClientsRequested expected=%v, got=%v", 0, trcr)
-		}
-		if ttcr := rcm.totalTransactionalClientsRequested.Load(); ttcr != 0 {
-			t.Fatalf("RCM totalTransactionalRedisClientsRequested expected=%v, got=%v", 0, ttcr)
-		}
-
-		// Getting a Redis Client from the cache increments correct counter
-		rc := RedisClient(ConfigDB)
-		if ctc := rcm.curTransactionalClients.Load(); ctc != 0 {
-			t.Fatalf("RCM curTransactionalClients expected=%v, got=%v", 0, ctc)
-		}
-		if trcr := rcm.totalPoolClientsRequested.Load(); trcr != 1 {
-			t.Fatalf("RCM totalPoolClientsRequested expected=%v, got=%v", 1, trcr)
-		}
-		if ttcr := rcm.totalTransactionalClientsRequested.Load(); ttcr != 0 {
-			t.Fatalf("RCM totalTransactionalRedisClientsRequested expected=%v, got=%v", 0, ttcr)
-		}
-
-		// Getting a transactional Redis Client should increment the counter
-		trc1 := TransactionalRedisClient(ConfigDB)
-		if ctc := rcm.curTransactionalClients.Load(); ctc != 1 {
-			t.Fatalf("RCM curTransactionalClients expected=%v, got=%v", 1, ctc)
-		}
-		if trcr := rcm.totalPoolClientsRequested.Load(); trcr != 1 {
-			t.Fatalf("RCM totalPoolClientsRequested expected=%v, got=%v", 1, trcr)
-		}
-		if ttcr := rcm.totalTransactionalClientsRequested.Load(); ttcr != 1 {
-			t.Fatalf("RCM totalTransactionalRedisClientsRequested expected=%v, got=%v", 1, ttcr)
-		}
-
-		trc2 := TransactionalRedisClient(StateDB)
-		if ctc := rcm.curTransactionalClients.Load(); ctc != 2 {
-			t.Fatalf("RCM curTransactionalClients expected=%v, got=%v", 2, ctc)
-		}
-		if trcr := rcm.totalPoolClientsRequested.Load(); trcr != 1 {
-			t.Fatalf("RCM totalPoolClientsRequested expected=%v, got=%v", 1, trcr)
-		}
-		if ttcr := rcm.totalTransactionalClientsRequested.Load(); ttcr != 2 {
-			t.Fatalf("RCM totalTransactionalRedisClientsRequested expected=%v, got=%v", 2, ttcr)
-		}
-
-		// Closing a Redis Client from the cache should not decrement any counters
-		if err := CloseRedisClient(rc); err != nil {
-			t.Fatalf("Got error while closing Redis Client: %v", err)
-		}
-		if ctc := rcm.curTransactionalClients.Load(); ctc != 2 {
-			t.Fatalf("RCM curTransactionalClients expected=%v, got=%v", 2, ctc)
-		}
-		if trcr := rcm.totalPoolClientsRequested.Load(); trcr != 1 {
-			t.Fatalf("RCM totalPoolClientsRequested expected=%v, got=%v", 1, trcr)
-		}
-		if ttcr := rcm.totalTransactionalClientsRequested.Load(); ttcr != 2 {
-			t.Fatalf("RCM totalTransactionalRedisClientsRequested expected=%v, got=%v", 2, ttcr)
-		}
-
-		// Closing a transactional Redis Client should decrement the right counter
-		if err := CloseRedisClient(trc1); err != nil {
-			t.Fatalf("Got error while closing Redis Client: %v", err)
-		}
-		if ctc := rcm.curTransactionalClients.Load(); ctc != 1 {
-			t.Fatalf("RCM curTransactionalClients expected=%v, got=%v", 1, ctc)
-		}
-		if trcr := rcm.totalPoolClientsRequested.Load(); trcr != 1 {
-			t.Fatalf("RCM totalPoolClientsRequested expected=%v, got=%v", 1, trcr)
-		}
-		if ttcr := rcm.totalTransactionalClientsRequested.Load(); ttcr != 2 {
-			t.Fatalf("RCM totalTransactionalRedisClientsRequested expected=%v, got=%v", 2, ttcr)
-		}
-
-		if err := CloseRedisClient(trc2); err != nil {
-			t.Fatalf("Got error while closing Redis Client: %v", err)
-		}
-		if ctc := rcm.curTransactionalClients.Load(); ctc != 0 {
-			t.Fatalf("RCM curTransactionalClients expected=%v, got=%v", 0, ctc)
-		}
-		if trcr := rcm.totalPoolClientsRequested.Load(); trcr != 1 {
-			t.Fatalf("RCM totalPoolClientsRequested expected=%v, got=%v", 1, trcr)
-		}
-		if ttcr := rcm.totalTransactionalClientsRequested.Load(); ttcr != 2 {
-			t.Fatalf("RCM totalTransactionalRedisClientsRequested expected=%v, got=%v", 2, ttcr)
-		}
-	} else {
-		// Reset RCM
-		rcm = nil
-		initializeRedisClientManager()
-
-		if ctc := rcm.curTransactionalClients.Load(); ctc != 0 {
-			t.Fatalf("RCM curTransactionalClients expected=%v, got=%v", 0, ctc)
-		}
-		if trcr := rcm.totalPoolClientsRequested.Load(); trcr != 0 {
-			t.Fatalf("RCM totalPoolClientsRequested expected=%v, got=%v", 0, trcr)
-		}
-		if ttcr := rcm.totalTransactionalClientsRequested.Load(); ttcr != 0 {
-			t.Fatalf("RCM totalTransactionalRedisClientsRequested expected=%v, got=%v", 0, ttcr)
-		}
-
-		// Getting a Redis Client from the cache increments correct counter
-		rc := RedisClient(ConfigDB)
-		if ctc := rcm.curTransactionalClients.Load(); ctc == 0 {
-			t.Fatalf("RCM curTransactionalClients expected=%v, got=%v", 0, ctc)
-		}
-		if trcr := rcm.totalPoolClientsRequested.Load(); trcr == 1 {
-			t.Fatalf("RCM totalPoolClientsRequested expected=%v, got=%v", 1, trcr)
-		}
-		if ttcr := rcm.totalTransactionalClientsRequested.Load(); ttcr == 0 {
-			t.Fatalf("RCM totalTransactionalRedisClientsRequested expected=%v, got=%v", 0, ttcr)
-		}
-
-		// Getting a transactional Redis Client should increment the counter
-		trc1 := TransactionalRedisClient(ConfigDB)
-		if ctc := rcm.curTransactionalClients.Load(); ctc == 1 {
-			t.Fatalf("RCM curTransactionalClients expected=%v, got=%v", 1, ctc)
-		}
-		if trcr := rcm.totalPoolClientsRequested.Load(); trcr == 1 {
-			t.Fatalf("RCM totalPoolClientsRequested expected=%v, got=%v", 1, trcr)
-		}
-		if ttcr := rcm.totalTransactionalClientsRequested.Load(); ttcr == 1 {
-			t.Fatalf("RCM totalTransactionalRedisClientsRequested expected=%v, got=%v", 1, ttcr)
-		}
-
-		trc2 := TransactionalRedisClient(StateDB)
-		if ctc := rcm.curTransactionalClients.Load(); ctc == 0 {
-			t.Fatalf("RCM curTransactionalClients expected=%v, got=%v", 2, ctc)
-		}
-		if trcr := rcm.totalPoolClientsRequested.Load(); trcr == 1 {
-			t.Fatalf("RCM totalPoolClientsRequested expected=%v, got=%v", 1, trcr)
-		}
-		if ttcr := rcm.totalTransactionalClientsRequested.Load(); ttcr == 2 {
-			t.Fatalf("RCM totalTransactionalRedisClientsRequested expected=%v, got=%v", 2, ttcr)
-		}
-
-		// Closing a Redis Client from the cache should not decrement any counters
-		if err := CloseRedisClient(rc); err != nil {
-			t.Fatalf("Got error while closing Redis Client: %v", err)
-		}
-		if ctc := rcm.curTransactionalClients.Load(); ctc != 2 {
-			t.Fatalf("RCM curTransactionalClients expected=%v, got=%v", 2, ctc)
-		}
-		if trcr := rcm.totalPoolClientsRequested.Load(); trcr == 1 {
-			t.Fatalf("RCM totalPoolClientsRequested expected=%v, got=%v", 1, trcr)
-		}
-		if ttcr := rcm.totalTransactionalClientsRequested.Load(); ttcr == 2 {
-			t.Fatalf("RCM totalTransactionalRedisClientsRequested expected=%v, got=%v", 2, ttcr)
-		}
-
-		// Closing a transactional Redis Client should decrement the right counter
-		if err := CloseRedisClient(trc1); err != nil {
-			t.Fatalf("Got error while closing Redis Client: %v", err)
-		}
-		if ctc := rcm.curTransactionalClients.Load(); ctc != 1 {
-			t.Fatalf("RCM curTransactionalClients expected=%v, got=%v", 1, ctc)
-		}
-		if trcr := rcm.totalPoolClientsRequested.Load(); trcr == 1 {
-			t.Fatalf("RCM totalPoolClientsRequested expected=%v, got=%v", 1, trcr)
-		}
-		if ttcr := rcm.totalTransactionalClientsRequested.Load(); ttcr == 2 {
-			t.Fatalf("RCM totalTransactionalRedisClientsRequested expected=%v, got=%v", 2, ttcr)
-		}
-
-		if err := CloseRedisClient(trc2); err != nil {
-			t.Fatalf("Got error while closing Redis Client: %v", err)
-		}
-		if ctc := rcm.curTransactionalClients.Load(); ctc != 0 {
-			t.Fatalf("RCM curTransactionalClients expected=%v, got=%v", 0, ctc)
-		}
-		if trcr := rcm.totalPoolClientsRequested.Load(); trcr == 1 {
-			t.Fatalf("RCM totalPoolClientsRequested expected=%v, got=%v", 1, trcr)
-		}
-		if ttcr := rcm.totalTransactionalClientsRequested.Load(); ttcr == 2 {
-			t.Fatalf("RCM totalTransactionalRedisClientsRequested expected=%v, got=%v", 2, ttcr)
-		}
-	}
-}
-
-func TestRedisClientManagerCounters(t *testing.T) {
-	if rcm == nil {
-		initializeRedisClientManager()
-	}
-	rcm.curTransactionalClients.Store(10)
-	rcm.totalPoolClientsRequested.Store(50)
-	rcm.totalTransactionalClientsRequested.Store(15)
-
-	counters := RedisClientManagerCounters()
-	if counters.CurTransactionalClients != 10 {
-		t.Fatalf("RCM curTransactionalClients expected=%v, got=%v", 10, counters.CurTransactionalClients)
-	}
-	if counters.TotalPoolClientsRequested != 50 {
-		t.Fatalf("RCM totalPoolClientsRequested expected=%v, got=%v", 50, counters.TotalPoolClientsRequested)
-	}
-	if counters.TotalTransactionalClientsRequested != 15 {
-		t.Fatalf("RCM totalTransactionalClientsRequested expected=%v, got=%v", 15, counters.TotalTransactionalClientsRequested)
-	}
-
-	for db, poolStats := range counters.PoolStatsPerDB {
-		if poolStats == nil {
-			t.Fatalf("RCM PoolStats is nil for db=%v", db)
-		}
-	}
-}
-
-func TestRedisClientPoolExhaustion(t *testing.T) {
-	testPoolSize := 2
-	testClients := 5
-
-	rc := createRedisClient(ConfigDB, testPoolSize)
-	defer rc.Close()
-	if err := rc.HSet(context.Background(), "REDIS_TEST_TABLE|test", map[string]interface{}{"test_field": "test_value"}).Err(); err != nil {
-		t.Fatalf("Failed to set test data: %v", err)
-	}
-
-	wg := sync.WaitGroup{}
-	for i := 0; i < testClients; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			entry, err := rc.HGetAll(context.Background(), "REDIS_TEST_TABLE|test").Result()
-			if err != nil {
-				t.Fatalf("Failed to read the test table: %v", err)
-			}
-			if value := entry["test_field"]; value != "test_value" {
-				t.Fatalf("Got incorrect data from DB read: want=%v, got=%v", "test_value", value)
-			}
-		}()
-	}
-	wg.Wait()
-
-	// Verify pool stats
-	poolStats := rc.PoolStats()
-	t.Logf("Redis Client PoolStats: %v", poolStats)
-	if tc := poolStats.TotalConns; tc != uint32(testPoolSize) {
-		t.Errorf("Invalid TotalConns value: want=%v, got=%v", testPoolSize, tc)
-	}
-	if timeouts := poolStats.Timeouts; timeouts != 0 {
-		t.Errorf("Invalid Timeouts value: want=%v, got=%v", 0, timeouts)
 	}
 }

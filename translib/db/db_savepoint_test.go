@@ -97,13 +97,13 @@ func runSP(t *testing.T, tc *spTC) {
 	}
 
 	ccd, e := NewDB(Options{
-		DBNo:                    ConfigDB,
-		InitIndicator:           "",
-		TableNameSeparator:      "|",
-		KeySeparator:            "|",
-		IsSession:               true,
-		DisableCVLCheck:         true,
-		ForceNewRedisConnection: true,
+		DBNo:               ConfigDB,
+		MDBName:            hostDBName,
+		InitIndicator:      "",
+		TableNameSeparator: "|",
+		KeySeparator:       "|",
+		IsSession:          true,
+		DisableCVLCheck:    true,
 	})
 
 	if e != nil {
@@ -209,12 +209,12 @@ func runSP(t *testing.T, tc *spTC) {
 func TestSPDeclareSP(t *testing.T) {
 
 	ccd, e := NewDB(Options{
-		DBNo:                    ConfigDB,
-		InitIndicator:           "",
-		TableNameSeparator:      "|",
-		KeySeparator:            "|",
-		IsSession:               true,
-		ForceNewRedisConnection: true,
+		DBNo:               ConfigDB,
+		MDBName:            hostDBName,
+		InitIndicator:      "",
+		TableNameSeparator: "|",
+		KeySeparator:       "|",
+		IsSession:          true,
 	})
 
 	if e != nil {

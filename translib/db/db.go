@@ -102,10 +102,13 @@ Example:
 package db
 
 import (
-	"context"
+	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strconv"
 
+	//	"reflect"
 	"errors"
 	"strings"
 	"time"
@@ -113,20 +116,92 @@ import (
 	"github.com/Azure/sonic-mgmt-common/cvl"
 	cmn "github.com/Azure/sonic-mgmt-common/cvl/common"
 	"github.com/Azure/sonic-mgmt-common/translib/tlerr"
+	"github.com/go-redis/redis/v7"
 	"github.com/golang/glog"
-	"github.com/redis/go-redis/v9"
 )
 
-const (
+var (
 	DefaultRedisUNIXSocket  string = "/var/run/redis/redis.sock"
 	DefaultRedisLocalTCPEP  string = "localhost:6379"
 	DefaultRedisRemoteTCPEP string = "127.0.0.1:6379"
 	DefaultRedisUNIXNetwork string = "unix"
 	DefaultRedisTCPNetwork  string = "tcp"
+	DefaultAsicConfFilePath        = "/usr/share/sonic/platform/asic.conf"
+	DefaultGlobalDbFilePath        = "/var/run/redis/sonic-db/database_global.json"
+	NumAsic                        = 1
+	GlobalKeySeperator             = ""
 )
 
+type DbGlobal struct {
+	Includes     []DbInclude `json:"INCLUDES"`
+	Version      string      `json:"VERSION"`
+	KeySeperator string      `json:"KEY_SEPERATOR"`
+}
+
+type DbInclude struct {
+	Include   string `json:"include"`
+	Namespace string `json:"namespace"`
+}
+
 func init() {
-	dbConfigInit()
+	initAllDbs()
+}
+
+func initAllDbs() {
+	if os.Getenv("REDIS_LOCAL_TCP_EP") != "" {
+		DefaultRedisLocalTCPEP = os.Getenv("REDIS_LOCAL_TCP_EP")
+	}
+
+	dbConfigPath := "/var/run/redis/sonic-db/database_config.json"
+	if path, ok := os.LookupEnv("DB_CONFIG_PATH"); ok {
+		dbConfigPath = path
+	}
+
+	if path, ok := os.LookupEnv("ASIC_CONFIG_PATH"); ok {
+		DefaultAsicConfFilePath = path
+	}
+
+	if path, ok := os.LookupEnv("DB_GLOBAL_CONFIG_PATH"); ok {
+		DefaultGlobalDbFilePath = path
+	}
+
+	NumAsic = getNumAsic()
+
+	if !isMultiAsic() {
+		dbConfigInit(dbConfigPath, "host")
+	} else {
+		globalDbInfo := loadGlobalDatabase(DefaultGlobalDbFilePath)
+		for namespace, path := range globalDbInfo {
+			dbConfigInit(path, namespace)
+		}
+	}
+}
+
+func loadGlobalDatabase(globalDbFilePath string) map[string]string {
+	var globalDbCfg DbGlobal
+
+	data, err := os.ReadFile(globalDbFilePath)
+	if err != nil {
+		assert(err)
+	} else {
+		err = json.Unmarshal([]byte(data), &globalDbCfg)
+		if err != nil {
+			assert(err)
+		}
+	}
+
+	var dbConfigMap = make(map[string]string)
+	var pwd = filepath.Dir(globalDbFilePath) + "/"
+	for i := 0; i < len(globalDbCfg.Includes); i++ {
+		if i == 0 {
+			dbConfigMap["host"] = pwd + globalDbCfg.Includes[0].Include
+		} else {
+			include := globalDbCfg.Includes[i]
+			dbConfigMap[include.Namespace] = pwd + include.Include
+		}
+	}
+	GlobalKeySeperator = globalDbCfg.KeySeperator
+	return dbConfigMap
 }
 
 // DBNum type indicates the type of DB (Eg: ConfigDB, ApplDB, ...).
@@ -152,28 +227,24 @@ func (dbNo DBNum) String() string {
 }
 
 // ID returns the redis db id for this DBNum
-func (dbNo DBNum) ID() int {
+func (dbNo DBNum) ID(MDBName string) int {
 	name := getDBInstName(dbNo)
 	if len(name) == 0 {
 		panic("Invalid DBNum " + fmt.Sprintf("%d", dbNo))
 	}
+	name = name + "." + MDBName
 	return getDbId(name)
 }
 
 // Options gives parameters for opening the redis client.
 type Options struct {
 	DBNo               DBNum
+	MDBName            string
 	InitIndicator      string
 	TableNameSeparator string //Overriden by the DB config file's separator.
 	KeySeparator       string //Overriden by the DB config file's separator.
 	IsWriteDisabled    bool   //Is write/set mode disabled ?
 	IsCacheEnabled     bool   //Is cache (Per Connection) allowed?
-
-	// Redis connection pools do not support transactional Redis operations.
-	// If the DB object will be used to perform transactions, the new connection
-	// flag must be set to request a unique Redis client. Transactions include
-	// SCAN and MULTI.
-	ForceNewRedisConnection bool
 
 	// OnChange caching for the DBs passed from Translib's Subscribe Infra
 	// to the Apps. SDB is the SubscribeDB() returned handle on which
@@ -201,10 +272,10 @@ type Options struct {
 
 func (o Options) String() string {
 	return fmt.Sprintf(
-		"{ DBNo: %v, InitIndicator: %v, TableNameSeparator: %v, KeySeparator: %v, IsWriteDisabled: %v, IsCacheEnabled: %v, IsOnChangeEnabled: %v, ForceNewRedisConnection: %v, SDB: %v, DisableCVLCheck: %v, IsSession: %v, ConfigDBLazyLock: %v, TxCmdsLim: %v }",
+		"{ DBNo: %v, InitIndicator: %v, TableNameSeparator: %v, KeySeparator: %v, IsWriteDisabled: %v, IsCacheEnabled: %v, IsOnChangeEnabled: %v, SDB: %v, DisableCVLCheck: %v, IsSession: %v, ConfigDBLazyLock: %v, TxCmdsLim: %v }",
 		o.DBNo, o.InitIndicator, o.TableNameSeparator, o.KeySeparator,
-		o.IsWriteDisabled, o.IsCacheEnabled, o.IsOnChangeEnabled, o.ForceNewRedisConnection,
-		o.SDB, o.DisableCVLCheck, o.IsSession, o.ConfigDBLazyLock, o.TxCmdsLim)
+		o.IsWriteDisabled, o.IsCacheEnabled, o.IsOnChangeEnabled, o.SDB,
+		o.DisableCVLCheck, o.IsSession, o.ConfigDBLazyLock, o.TxCmdsLim)
 }
 
 type _txState int
@@ -320,10 +391,44 @@ type DB struct {
 	onCReg dbOnChangeReg // holds OnChange enabled table names
 
 	// PubSubRpc
-	rPubSub *redis.PubSub
-
+	rPubSub        *redis.PubSub
+	txValidateOnly bool
+	txSkipCVL      bool
 	// Non-Session Config DB Lock acquired
 	configDBLocked bool
+}
+
+func (d *DB) SetValidateOnly(v bool) {
+	glog.Infof("SetValidateOnly: namespace=%s,txValidateOnly=%v", d.Opts.MDBName, v)
+	d.txValidateOnly = v
+	if !v {
+		glog.Infof("SetValidateOnly: clearing txTsEntryMap and txCmds for clean phase 2")
+		d.txCmds = d.txCmds[:0]
+		d.cvlEditConfigData = d.cvlEditConfigData[:0]
+		d.txTsEntryMap = make(map[string]map[string]Value)
+		d.txTsEntryHGetAll = make(map[string]map[string]Value)
+
+		//Reset CVL Session to flush stale libyang tree
+		if d.cv != nil {
+			if ret := cvl.ValidationSessClose(d.cv); ret != cvl.CVL_SUCCESS {
+				glog.Errorf("SetValidateOnly: error closing CVL session: %v", cvl.GetErrorString(ret))
+			}
+			d.cv = nil
+		}
+		var e error
+		if d.cv, e = d.NewValidationSession(); e != nil {
+			glog.Errorf("SetValidateOnly: error reopening CVL Session: %v", e)
+		}
+	}
+
+}
+
+func (d *DB) SetSkipCVL(v bool) {
+	glog.Infof("SetSkipCVL: namespace=%s, txSkipCVL=%v", d.Opts.MDBName, v)
+	d.txSkipCVL = v
+}
+func (d *DB) GetTxValidateOnly() bool {
+	return d.txValidateOnly
 }
 
 func (d DB) String() string {
@@ -394,7 +499,7 @@ func GetdbNameToIndex(dbName string) DBNum {
 	return dbIndex
 }
 
-// NewDB is the factory method to create new DB's.
+// NewDB for Multi Asic
 func NewDB(opt Options) (*DB, error) {
 
 	var e error
@@ -408,15 +513,7 @@ func NewDB(opt Options) (*DB, error) {
 	var dur time.Duration
 	now = time.Now()
 
-	var rc *redis.Client
-	if opt.ForceNewRedisConnection {
-		rc = TransactionalRedisClient(opt.DBNo)
-	} else {
-		rc = RedisClient(opt.DBNo)
-	}
-
-	d := DB{
-		client:            rc,
+	d := DB{client: redis.NewClient(adjustRedisOpts(&opt)),
 		Opts:              &opt,
 		txState:           txStateNone,
 		txCmds:            make([]_txCmd, 0, InitialTxPipelineSize),
@@ -469,7 +566,7 @@ func NewDB(opt Options) (*DB, error) {
 	if opt.IsSession && opt.IsOnChangeEnabled {
 		glog.Error("NewDB: Subscription on Config Session not supported : ",
 			d.Name())
-		CloseRedisClient(d.client)
+		d.client.Close()
 		e = tlerr.TranslibDBNotSupported{
 			Description: "Subscription on Config Session not supported"}
 		goto NewDBExit
@@ -478,7 +575,7 @@ func NewDB(opt Options) (*DB, error) {
 	if opt.IsSession && opt.DBNo != ConfigDB {
 		glog.Error("NewDB: Non-Config DB on Config Session not supported : ",
 			d.Name())
-		CloseRedisClient(d.client)
+		d.client.Close()
 		e = tlerr.TranslibDBNotSupported{
 			Description: "Non-Config DB on Config Session not supported"}
 		goto NewDBExit
@@ -504,7 +601,7 @@ func NewDB(opt Options) (*DB, error) {
 	} else {
 		glog.V(3).Info("NewDB: RedisCmd: ", d.Name(), ": ", "GET ",
 			d.Opts.InitIndicator)
-		if init, err := d.client.Get(context.Background(), d.Opts.InitIndicator).Int(); init != 1 {
+		if init, err := d.client.Get(d.Opts.InitIndicator).Int(); init != 1 {
 
 			glog.Error("NewDB: Database not inited: ", d.Name(), ": GET ",
 				d.Opts.InitIndicator)
@@ -512,7 +609,7 @@ func NewDB(opt Options) (*DB, error) {
 				glog.Error("NewDB: Database not inited: ", d.Name(), ": GET ",
 					d.Opts.InitIndicator, " returns err: ", err)
 			}
-			CloseRedisClient(d.client)
+			d.client.Close()
 			e = tlerr.TranslibDBNotInit{}
 			goto NewDBExit
 		}
@@ -524,9 +621,9 @@ func NewDB(opt Options) (*DB, error) {
 	if opt.DBNo == ConfigDB && !opt.IsSession &&
 		!opt.IsWriteDisabled && !opt.ConfigDBLazyLock {
 
-		if e = ConfigDBTryLock(noSessionToken); e != nil {
+		if e = ConfigDBTryLock(noSessionToken, opt.MDBName); e != nil {
 			glog.Errorf("NewDB: ConfigDB possibly locked: %s", e)
-			CloseRedisClient(d.client)
+			d.client.Close()
 			goto NewDBExit
 		}
 		d.configDBLocked = true
@@ -550,7 +647,6 @@ NewDBExit:
 	if glog.V(3) {
 		glog.Info("NewDB: End: d: ", d, " e: ", e)
 	}
-
 	return &d, e
 }
 
@@ -565,7 +661,7 @@ func (d *DB) DeleteDB() error {
 
 	// Release the ConfigDB Lock if we placed on in NewDB()
 	if d.configDBLocked {
-		ConfigDBUnlock(noSessionToken)
+		ConfigDBUnlock(noSessionToken, d.Opts.MDBName)
 		d.configDBLocked = false
 	}
 
@@ -584,7 +680,7 @@ func (d *DB) DeleteDB() error {
 		d.unRegisterSessionDB()
 	}
 
-	err := CloseRedisClient(d.client)
+	err := d.client.Close()
 	d.client = nil
 	return err
 }
@@ -594,15 +690,16 @@ func (d *DB) IsOpen() bool {
 }
 
 func (d *DB) key2redis(ts *TableSpec, key Key) string {
-	rv := ts.Name
-	fields := strings.Join(key.Comp, d.Opts.KeySeparator)
-	if fields != "" {
-		rv = rv + d.Opts.KeySeparator + fields
-	}
+
 	if glog.V(5) {
-		glog.Info("key2redis: Begin: ", rv)
+		glog.Info("key2redis: Begin: ",
+			ts.Name+
+				d.Opts.TableNameSeparator+
+				strings.Join(key.Comp, d.Opts.KeySeparator))
 	}
-	return rv
+	return ts.Name +
+		d.Opts.TableNameSeparator +
+		strings.Join(key.Comp, d.Opts.KeySeparator)
 }
 
 func (d *DB) redis2key(ts *TableSpec, redisKey string) Key {
@@ -702,7 +799,7 @@ func (d *DB) getEntry(ts *TableSpec, key Key, forceReadDB bool) (Value, error) {
 		if glog.V(3) {
 			glog.Info("getEntry: RedisCmd: ", d.Name(), ": ", "HGETALL ", entry)
 		}
-		v, e = d.client.HGetAll(context.Background(), entry).Result()
+		v, e = d.client.HGetAll(entry).Result()
 		value = Value{Field: v}
 	}
 
@@ -844,7 +941,7 @@ func (d *DB) GetKeysPattern(ts *TableSpec, pat Key) ([]Key, error) {
 			glog.Info("GetKeysPattern: RedisCmd: ", d.Name(), ": ", "KEYS ", d.key2redis(ts, pat))
 		}
 		var redisKeys []string
-		redisKeys, e = d.client.Keys(context.Background(), d.key2redis(ts, pat)).Result()
+		redisKeys, e = d.client.Keys(d.key2redis(ts, pat)).Result()
 
 		keys = make([]Key, 0, len(redisKeys))
 		// On error, return promptly
@@ -1014,6 +1111,10 @@ func (d *DB) doCVL(ts *TableSpec, cvlOps []cmn.CVLOperation, key Key, vals []Val
 		goto doCVLExit
 	}
 
+	if d.txSkipCVL {
+		glog.Info("doCVL: txSkipCVL=true, skipping CVL for Phase 2")
+		goto doCVLExit
+	}
 	if len(cvlOps) != len(vals) {
 		glog.Error("doCVL: Incorrect arguments len(cvlOps) != len(vals)")
 		e = errors.New("CVL Incorrect args")
@@ -1055,6 +1156,9 @@ func (d *DB) doCVL(ts *TableSpec, cvlOps []cmn.CVLOperation, key Key, vals []Val
 	if glog.V(3) {
 		glog.Info("doCVL: calling ValidateEditConfig: ", d.cvlEditConfigData)
 	}
+
+	glog.Infof("doCVL: CALLING ValidateEditConfig — table=%s key=%v numEditConfigData=%d txValidateOnly=%v",
+		ts.Name, key, len(d.cvlEditConfigData), d.txValidateOnly)
 
 	cei, cvlRetCode = d.cv.ValidateEditConfig(d.cvlEditConfigData)
 
@@ -1099,7 +1203,7 @@ func (d *DB) doWrite(ts *TableSpec, op _txOp, k Key, val interface{}) error {
 	}
 
 	if d.Opts.DBNo == ConfigDB && !d.Opts.IsSession && !d.configDBLocked {
-		if e = ConfigDBTryLock(noSessionToken); e != nil {
+		if e = ConfigDBTryLock(noSessionToken, d.Opts.MDBName); e != nil {
 			glog.Errorf("doWrite: ConfigDB possibly locked: %s", e)
 			goto doWriteExit
 		}
@@ -1155,7 +1259,7 @@ func (d *DB) doWrite(ts *TableSpec, op _txOp, k Key, val interface{}) error {
 			for k, v := range val.(Value).Field {
 				vintf[k] = v
 			}
-			e = d.client.HMSet(context.Background(), d.key2redis(ts, key), vintf).Err()
+			e = d.client.HMSet(d.key2redis(ts, key), vintf).Err()
 
 			if e != nil {
 				glog.Error("doWrite: ", d.Name(), ": HMSet: ", key, " : ",
@@ -1168,14 +1272,14 @@ func (d *DB) doWrite(ts *TableSpec, op _txOp, k Key, val interface{}) error {
 				fields = append(fields, k)
 			}
 
-			e = d.client.HDel(context.Background(), d.key2redis(ts, key), fields...).Err()
+			e = d.client.HDel(d.key2redis(ts, key), fields...).Err()
 			if e != nil {
 				glog.Error("doWrite: ", d.Name(), ": HDel: ", key, " : ",
 					fields, " e: ", e)
 			}
 
 		case txOpDel:
-			e = d.client.Del(context.Background(), d.key2redis(ts, key)).Err()
+			e = d.client.Del(d.key2redis(ts, key)).Err()
 			if e != nil {
 				glog.Error("doWrite: ", d.Name(), ": Del: ", key, " : ", e)
 			}
@@ -1208,8 +1312,8 @@ func (d *DB) doWrite(ts *TableSpec, op _txOp, k Key, val interface{}) error {
 		entry := d.key2redis(ts, key)
 		if _, ok := d.txTsEntryMap[ts.Name][entry]; !ok {
 			var v map[string]string
-			glog.V(3).Info("doWrite: RedisCmd: ", d.Name(), ": ", "HGETALL ", d.key2redis(ts, key))
-			v, e = d.client.HGetAll(context.Background(), d.key2redis(ts, key)).Result()
+			glog.Info("doWrite: RedisCmd: ", d.Name(), ": ", "HGETALL ", d.key2redis(ts, key))
+			v, e = d.client.HGetAll(d.key2redis(ts, key)).Result()
 			if len(v) != 0 {
 				d.txTsEntryMap[ts.Name][entry] = Value{Field: v}
 			} else {
@@ -1240,6 +1344,10 @@ func (d *DB) doWrite(ts *TableSpec, op _txOp, k Key, val interface{}) error {
 	}
 
 	if e != nil {
+		goto doWriteExit
+	}
+	if d.txValidateOnly {
+		glog.Info("doWrite: txValidateOnly=true, skipping Redis write for key: ", key)
 		goto doWriteExit
 	}
 
@@ -1283,10 +1391,8 @@ func (d *DB) setEntry(ts *TableSpec, key Key, value Value, isCreate bool) error 
 	var valueComplement Value = Value{Field: make(map[string]string, len(value.Field))}
 	var valueCurrent Value
 
-	if glog.V(3) {
-		glog.Info("setEntry: Begin: ", d.Name(), ": ts: ", ts, " key: ", key,
-			" value: ", value, " isCreate: ", isCreate)
-	}
+	glog.Info("setEntry: Begin: ", d.Name(), ": ts: ", ts, " key: ", key,
+		" value: ", value, " isCreate: ", isCreate)
 
 	if len(value.Field) == 0 {
 		if ts.NoDelete {
@@ -1315,9 +1421,7 @@ func (d *DB) setEntry(ts *TableSpec, key Key, value Value, isCreate bool) error 
 	}
 
 	if !isCreate && e == nil {
-		if glog.V(3) {
-			glog.Info("setEntry: DoCVL for UPDATE")
-		}
+		glog.Info("setEntry: DoCVL for UPDATE")
 		if len(valueComplement.Field) == 0 {
 			e = d.doCVL(ts, []cmn.CVLOperation{cmn.OP_UPDATE},
 				key, []Value{value})
@@ -1326,9 +1430,7 @@ func (d *DB) setEntry(ts *TableSpec, key Key, value Value, isCreate bool) error 
 				key, []Value{value, valueComplement})
 		}
 	} else {
-		if glog.V(3) {
-			glog.Info("setEntry: DoCVL for CREATE")
-		}
+		glog.Info("setEntry: DoCVL for CREATE")
 		e = d.doCVL(ts, []cmn.CVLOperation{cmn.OP_CREATE}, key, []Value{value})
 	}
 
@@ -1373,7 +1475,7 @@ func (d *DB) Publish(channel string, message interface{}) error {
 		return ConnectionClosed
 	}
 
-	e := d.client.Publish(context.Background(), channel, message).Err()
+	e := d.client.Publish(channel, message).Err()
 	return e
 }
 
@@ -1387,7 +1489,7 @@ func (d *DB) RunScript(script *redis.Script, keys []string, args ...interface{})
 		return nil
 	}
 
-	return script.Run(context.Background(), d.client, keys, args...)
+	return script.Run(d.client, keys, args...)
 }
 
 // DeleteEntry deletes an entry(row) in the table.
@@ -1692,8 +1794,8 @@ func (d *DB) performWatch(w []WatchKeys, tss []*TableSpec) error {
 			continue
 		}
 
-		glog.V(3).Info("performWatch: RedisCmd: ", d.Name(), ": ", "KEYS ", redisKey)
-		redisKeys, e := d.client.Keys(context.Background(), redisKey).Result()
+		glog.Info("performWatch: RedisCmd: ", d.Name(), ": ", "KEYS ", redisKey)
+		redisKeys, e := d.client.Keys(redisKey).Result()
 		if e != nil {
 			glog.Warning("performWatch: Keys: " + e.Error())
 			if first_e == nil {
@@ -1718,8 +1820,8 @@ func (d *DB) performWatch(w []WatchKeys, tss []*TableSpec) error {
 	}
 
 	// Issue the WATCH
-	glog.V(3).Info("performWatch: Do: ", args)
-	_, e = d.client.Do(context.Background(), args...).Result()
+	glog.Info("performWatch: Do: ", args)
+	_, e = d.client.Do(args...).Result()
 
 	if e != nil {
 		glog.Warning("performWatch: Do: WATCH ", args, " e: ", e.Error())
@@ -1738,9 +1840,7 @@ SkipWatch:
 
 // CommitTx method is used by infra to commit a check-and-set Transaction.
 func (d *DB) commitTx() error {
-	if glog.V(3) {
-		glog.Info("CommitTx: Begin:")
-	}
+	glog.Infof("CommitTx: Begin::%v", d)
 
 	var e error = nil
 	var tsmap map[TableSpec]bool = make(map[TableSpec]bool, len(d.txCmds)) // UpperBound
@@ -1775,16 +1875,18 @@ func (d *DB) commitTx() error {
 
 	// Issue MULTI
 	glog.Info("CommitTx: Do: MULTI")
-	_, e = d.client.Do(context.Background(), "MULTI").Result()
+	_, e = d.client.Do("MULTI").Result()
 
 	if e != nil {
 		glog.Warning("CommitTx: Do: MULTI e: ", e.Error())
 		goto CommitTxExit
 	}
+	glog.Infof("CommitTx:d.txCmds):%v ", d.txCmds)
 
 	// For each cmd in txCmds
 	//   Invoke it
 	for i := 0; i < len(d.txCmds); i++ {
+		glog.Infof("CommitTx:inside for loop :%v ", i)
 
 		var args []interface{}
 
@@ -1804,7 +1906,7 @@ func (d *DB) commitTx() error {
 				args = append(args, k, v)
 			}
 
-			_, e = d.client.Do(context.Background(), args...).Result()
+			_, e = d.client.Do(args...).Result()
 
 		case txOpHDel:
 
@@ -1815,14 +1917,14 @@ func (d *DB) commitTx() error {
 				args = append(args, k)
 			}
 
-			_, e = d.client.Do(context.Background(), args...).Result()
+			_, e = d.client.Do(args...).Result()
 
 		case txOpDel:
 
 			args = make([]interface{}, 0, 2)
 			args = append(args, "DEL", redisKey)
 
-			_, e = d.client.Do(context.Background(), args...).Result()
+			_, e = d.client.Do(args...).Result()
 
 		default:
 			glog.Error("CommitTx: Unknown, op: ", d.txCmds[i].op)
@@ -1846,7 +1948,7 @@ func (d *DB) commitTx() error {
 		if glog.V(4) {
 			glog.Info("CommitTx: Do: SET ", d.ts2redisUpdated(&ts), " 1")
 		}
-		_, e = d.client.Do(context.Background(), "SET", d.ts2redisUpdated(&ts), "1").Result()
+		_, e = d.client.Do("SET", d.ts2redisUpdated(&ts), "1").Result()
 		if e != nil {
 			glog.Warning("CommitTx: Do: SET ",
 				d.ts2redisUpdated(&ts), " 1: e: ",
@@ -1865,7 +1967,7 @@ func (d *DB) commitTx() error {
 
 	// Issue EXEC
 	glog.Info("CommitTx: Do: EXEC")
-	_, e = d.client.Do(context.Background(), "EXEC").Result()
+	_, e = d.client.Do("EXEC").Result()
 
 	if e != nil {
 		glog.Warning("CommitTx: Do: EXEC e: ", e.Error())
@@ -1879,7 +1981,8 @@ CommitTxExit:
 	d.cvlEditConfigData = d.cvlEditConfigData[:0]
 	d.txTsEntryMap = make(map[string]map[string]Value)
 	d.txTsEntryHGetAll = make(map[string]map[string]Value)
-
+	d.txValidateOnly = false
+	d.txSkipCVL = false
 	//Close CVL session
 	if d.cv != nil {
 		if ret := cvl.ValidationSessClose(d.cv); ret != cvl.CVL_SUCCESS {
@@ -1927,8 +2030,8 @@ func (d *DB) abortTx() error {
 	}
 
 	// Issue UNWATCH
-	glog.V(3).Info("AbortTx: Do: UNWATCH")
-	_, e = d.client.Do(context.Background(), "UNWATCH").Result()
+	glog.Info("AbortTx: Do: UNWATCH")
+	_, e = d.client.Do("UNWATCH").Result()
 
 	if e != nil {
 		glog.Warning("AbortTx: Do: UNWATCH e: ", e.Error())
@@ -1941,7 +2044,8 @@ AbortTxExit:
 	d.cvlEditConfigData = d.cvlEditConfigData[:0]
 	d.txTsEntryMap = make(map[string]map[string]Value)
 	d.txTsEntryHGetAll = make(map[string]map[string]Value)
-
+	d.txValidateOnly = false
+	d.txSkipCVL = false
 	//Close CVL session
 	if d.cv != nil {
 		if ret := cvl.ValidationSessClose(d.cv); ret != cvl.CVL_SUCCESS {
@@ -1962,7 +2066,7 @@ func (d *DB) markConfigDBUpdated() error {
 		glog.Info("markConfigDBUpdated: Do: SET ",
 			d.ts2redisUpdated(&TableSpec{Name: "*"}), " 1")
 	}
-	_, e := d.client.Do(context.Background(), "SET", d.ts2redisUpdated(&TableSpec{Name: "*"}),
+	_, e := d.client.Do("SET", d.ts2redisUpdated(&TableSpec{Name: "*"}),
 		strconv.FormatInt(time.Now().UnixNano(), 10)).Result()
 	if e != nil {
 		glog.Warning("markConfigDBUpdated: Do: SET ",
@@ -2199,28 +2303,29 @@ func setError(e error, idx int, errors *[]error, numKeys int) {
 }
 
 // getMultiEntry retrieves the entries of the given keys using "redis pipeline".
-func (d *DB) getMultiEntry(ts *TableSpec, keys []string) ([]*redis.MapStringStringCmd, error) {
+func (d *DB) getMultiEntry(ts *TableSpec, keys []string) ([]*redis.StringStringMapCmd, error) {
 
 	if glog.V(3) {
 		glog.Info("getMultiEntry: Begin: ts: ", ts)
 	}
 
-	var results = make([]*redis.MapStringStringCmd, len(keys))
+	var results = make([]*redis.StringStringMapCmd, len(keys))
 
 	pipe := d.client.Pipeline()
+	defer pipe.Close()
 
 	if glog.V(3) {
 		glog.Info("getMultiEntry: RedisCmd: ", d.Name(), ": ", "pipe.HGetAll for the ", keys)
 	}
 
 	for i, key := range keys {
-		results[i] = pipe.HGetAll(context.Background(), key)
+		results[i] = pipe.HGetAll(key)
 	}
 
 	if glog.V(3) {
 		glog.Info("getMultiEntry: RedisCmd: ", d.Name(), ": ", "pipe.Exec")
 	}
-	_, err := pipe.Exec(context.Background())
+	_, err := pipe.Exec()
 
 	if glog.V(3) {
 		glog.Info("getMultiEntry: End: ts: ", ts, "results: ", results, "err: ", err)
