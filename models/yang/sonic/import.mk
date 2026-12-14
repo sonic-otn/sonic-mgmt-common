@@ -16,3 +16,6 @@ SONICYANG_IMPORTS += sonic-vrf.yang
 SONICYANG_IMPORTS += sonic-channel-monitor.yang 
 SONICYANG_IMPORTS += sonic-optical-amplifier.yang 
 SONICYANG_IMPORTS += sonic-optical-attenuator.yang
+SONICYANG_IMPORTS += sonic-wavelength-router.yang
+SONICYANG_IMPORTS += sonic-transport-line-protection.yang
+SONICYANG_IMPORTS += sonic-optical-time-domain-reflectometer.yang

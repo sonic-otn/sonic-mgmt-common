@@ -5,20 +5,21 @@ module openconfig-channel-monitor-annot {
     namespace "http://openconfig.net/yang/annotation/oc-chan-monitor-annot";
     prefix "oc-chan-monitor-annot";
 
+    import sonic-extensions { prefix sonic-ext; }
     import openconfig-extensions { prefix oc-ext; }
     import openconfig-transport-types { prefix oc-opt-types; }
     import openconfig-channel-monitor { prefix oc-chan-monitor; }
 
     deviation /oc-chan-monitor:channel-monitors {
       deviate add {
-         sonic-ext:table-name "OTN_OCM";
+       sonic-ext:get-namespace "ocm_get_namespace_xfmr";
       }
     }
 
     deviation /oc-chan-monitor:channel-monitors/oc-chan-monitor:channel-monitor {
       deviate add {
-        sonic-ext:key-transformer "oc_name_key_xfmr";
-        sonic-ext:table-transformer "otn_table_xfmr";
+        sonic-ext:table-name "OTN_OCM";
+        sonic-ext:key-transformer "ocm_name_key_xfmr";
       }
     }
 
@@ -35,7 +36,6 @@ module openconfig-channel-monitor-annot {
 
     deviation /oc-chan-monitor:channel-monitors/oc-chan-monitor:channel-monitor/oc-chan-monitor:config/oc-chan-monitor:name {
       deviate add {
-        sonic-ext:field-transformer "oc_name_field_xfmr";
       }
     }
 
@@ -43,7 +43,7 @@ module openconfig-channel-monitor-annot {
       deviate add {
         sonic-ext:db-name "STATE_DB";
         sonic-ext:table-name "OTN_OCM_TABLE";
-        sonic-ext:key-transformer "oc_name_key_xfmr";
+        sonic-ext:key-transformer "ocm_name_key_xfmr";
       }
     }
 
@@ -55,44 +55,43 @@ module openconfig-channel-monitor-annot {
 
     deviation /oc-chan-monitor:channel-monitors/oc-chan-monitor:channel-monitor/oc-chan-monitor:state/oc-chan-monitor:name {
       deviate add {
-        sonic-ext:field-transformer "oc_name_field_xfmr";
       }
     }
 
     deviation /oc-chan-monitor:channel-monitors/oc-chan-monitor:channel-monitor/oc-chan-monitor:channels {
       deviate add {
-        sonic-ext:table-transformer "otn_table_xfmr";
+        sonic-ext:db-name "STATE_DB";
       }
     }
 
     deviation /oc-chan-monitor:channel-monitors/oc-chan-monitor:channel-monitor/oc-chan-monitor:channels/oc-chan-monitor:channel {
       deviate add {
-        sonic-ext:db-name "STATE_DB";
-        sonic-ext:table-name "OTN_OCM_CHANNEL_TABLE";               
-        sonic-ext:table-transformer "otn_table_xfmr";
+        sonic-ext:table-name "OTN_OCM_CHANNEL_TABLE";
         sonic-ext:key-transformer "ocm_channel_key_xfmr";
       }
     }
 
     deviation /oc-chan-monitor:channel-monitors/oc-chan-monitor:channel-monitor/oc-chan-monitor:channels/oc-chan-monitor:channel/oc-chan-monitor:lower-frequency {
       deviate add {
-        sonic-ext:field-name "lower-frequency";
       }
     }
 
     deviation /oc-chan-monitor:channel-monitors/oc-chan-monitor:channel-monitor/oc-chan-monitor:channels/oc-chan-monitor:channel/oc-chan-monitor:upper-frequency {
       deviate add {
-        sonic-ext:field-name "upper-frequency";
       }
     }
 
     deviation /oc-chan-monitor:channel-monitors/oc-chan-monitor:channel-monitor/oc-chan-monitor:channels/oc-chan-monitor:channel/oc-chan-monitor:state {
       deviate add {
+        sonic-ext:db-name "STATE_DB";
+        sonic-ext:table-name "OTN_OCM_CHANNEL_TABLE";
+        sonic-ext:key-transformer "ocm_channel_key_xfmr";
       }
     }
 
     deviation /oc-chan-monitor:channel-monitors/oc-chan-monitor:channel-monitor/oc-chan-monitor:channels/oc-chan-monitor:channel/oc-chan-monitor:state/oc-chan-monitor:upper-frequency {
       deviate add {
+        sonic-ext:field-transformer "ocm_upper_frequency_field_xfmr";
       }
     }
 
@@ -110,6 +109,7 @@ module openconfig-channel-monitor-annot {
 
     deviation /oc-chan-monitor:channel-monitors/oc-chan-monitor:channel-monitor/oc-chan-monitor:channels/oc-chan-monitor:channel/oc-chan-monitor:state/oc-chan-monitor:lower-frequency {
       deviate add {
+        sonic-ext:field-transformer "ocm_lower_frequency_field_xfmr";
       }
     }
 
