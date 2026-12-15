@@ -55,6 +55,7 @@ type yangXpathInfo struct {
 	xfmrFunc           string
 	xfmrField          string
 	validateFunc       string
+	namespaceFunc      string
 	xfmrKey            string
 	keyName            *string
 	dbIndex            db.DBNum
@@ -94,6 +95,7 @@ type dbInfo struct {
 	cascadeDel  int8
 	yangType    yangElementType
 	isKey       bool
+	nsFunc      string
 }
 
 type moduleAnnotInfo struct {
@@ -120,7 +122,8 @@ type mdlInfo struct {
 	Ver string
 }
 
-var dbConfigMap = make(map[string]interface{})
+var multiDbsConfigMap = make(map[string]map[string]interface{})
+
 var xYangSpecMap map[string]*yangXpathInfo
 var xDbSpecMap map[string]*dbInfo
 var xYangModSpecMap map[string]*moduleAnnotInfo
@@ -134,8 +137,7 @@ var sonicLeafRefMap map[string][]string
 func init() {
 	sigs := make(chan os.Signal, 1)
 	signal.Notify(sigs, syscall.SIGUSR2)
-	dbConfigMap = db.GetDbConfigMap()
-
+	multiDbsConfigMap = db.GetMdbConfigMap()
 	go func() {
 		for {
 			<-sigs
@@ -355,6 +357,10 @@ func yangToDbMapFill(keyLevel uint8, xYangSpecMap map[string]*yangXpathInfo, ent
 
 		if ok && (len(xpathData.validateFunc) == 0) && (len(parentXpathData.validateFunc) > 0) {
 			xpathData.validateFunc = parentXpathData.validateFunc
+		}
+
+		if ok && len(parentXpathData.namespaceFunc) > 0 {
+			xpathData.namespaceFunc = parentXpathData.namespaceFunc
 		}
 
 		if ok && len(parentXpathData.xfmrFunc) > 0 && len(xpathData.xfmrFunc) == 0 {
@@ -940,6 +946,8 @@ func annotEntryFill(xYangSpecMap map[string]*yangXpathInfo, xpath string, entry 
 				xYangModSpecMap[xpath].xfmrPre = ext.NName()
 			case "validate-xfmr":
 				xpathData.validateFunc = ext.NName()
+			case "get-namespace":
+				xpathData.namespaceFunc = ext.NName()
 			case "rpc-callback":
 				xYangRpcSpecMap[xpath] = ext.NName()
 				xpathData.yangType = YANG_RPC
@@ -1063,6 +1071,34 @@ func annotDbSpecMapFill(xDbSpecMap map[string]*dbInfo, dbXpath string, entry *ya
 	var ok bool
 
 	pname := strings.Split(dbXpath, "/")
+
+	if len(pname) == 2 {
+		//Populating getnamespace function name for topLevel container
+		tableName := pname[1]
+		for key := range xDbSpecMap {
+			// Check if the key starts with the tableName
+			if strings.Contains(key, tableName) {
+				tableName = key
+				break
+			}
+		}
+		dbXpathData, ok = xDbSpecMap[tableName]
+		if !ok {
+			log.Warningf("DB spec-map data not found(%v) \r\n", dbXpath)
+			return err
+		}
+		if entry != nil && len(entry.Exts) > 0 {
+			for _, ext := range entry.Exts {
+				dataTagArr := strings.Split(ext.Keyword, ":")
+				tagType := dataTagArr[len(dataTagArr)-1]
+				if tagType == "get-namespace" {
+					dbXpathData.nsFunc = ext.NName()
+				}
+			}
+		}
+		return err
+	}
+
 	if len(pname) < 3 {
 		// check rpc?
 		if entry != nil && len(entry.Exts) > 0 {
@@ -1143,6 +1179,9 @@ func annotDbSpecMapFill(xDbSpecMap map[string]*dbInfo, dbXpath string, entry *ya
 				if listXpathData, ok := xDbSpecMap[listXpath]; ok {
 					listXpathData.xfmrKey = ext.NName()
 				}
+
+			case "get-namespace":
+				dbXpathData.nsFunc = ext.NName()
 
 			default:
 			}
@@ -1244,6 +1283,7 @@ func mapPrint(fileName string) {
 		fmt.Fprintf(fp, "\r\n    xfmrField :%v", d.xfmrField)
 		fmt.Fprintf(fp, "\r\n    dbIndex  : %v", d.dbIndex)
 		fmt.Fprintf(fp, "\r\n    validateFunc  : %v", d.validateFunc)
+		fmt.Fprintf(fp, "\r\n    namespaceFunc  : %v", d.namespaceFunc)
 		fmt.Fprintf(fp, "\r\n    yangEntry: ")
 		if d.yangEntry != nil {
 			fmt.Fprintf(fp, "%v", *d.yangEntry)

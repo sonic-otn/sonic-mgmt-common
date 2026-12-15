@@ -27,6 +27,7 @@ import (
 	"os/exec"
 	"reflect"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/Azure/sonic-mgmt-common/cvl"
@@ -372,18 +373,34 @@ func TestMain(m *testing.M) {
 
 }
 
-var configDb *db.DB
+var configDb map[string]*db.DB
+
+const hostDBName string = "host"
+
+var MdbNames []string
 
 func init() {
 	var err error
-	configDb, err = db.NewDB(db.Options{
-		DBNo:               db.ConfigDB,
-		TableNameSeparator: "|",
-		KeySeparator:       "|",
-		IsWriteDisabled:    true,
-	})
-	if err != nil {
-		panic(err)
+	configDb = make(map[string]*db.DB)
+
+	MdbNames = []string{hostDBName}
+	if NumAsic > 1 {
+		for i := 0; i < NumAsic; i++ {
+			MdbNames = append(MdbNames, "asic"+strconv.Itoa(i))
+		}
+	}
+
+	for _, dbName := range MdbNames {
+		configDb[dbName], err = db.NewDB(db.Options{
+			DBNo:               db.ConfigDB,
+			MDBName:            dbName,
+			TableNameSeparator: "|",
+			KeySeparator:       "|",
+			IsWriteDisabled:    true,
+		})
+		if err != nil {
+			panic(err)
+		}
 	}
 }
 
@@ -413,8 +430,8 @@ func TestFinish(t *testing.T) {
 	cvl.Initialize()
 }
 
-func NewCvlSession() (cvlSess *cvl.CVL, retCode cvl.CVLRetCode) {
-	cvlSess, err := configDb.NewValidationSession()
+func NewCvlSession(d *db.DB) (cvlSess *cvl.CVL, retCode cvl.CVLRetCode) {
+	cvlSess, err := d.NewValidationSession()
 	retCode = cvl.CVL_SUCCESS
 	if err != nil {
 		retCode = cvl.CVLRetCode(err.(tlerr.TranslibCVLFailure).Code)
@@ -422,8 +439,14 @@ func NewCvlSession() (cvlSess *cvl.CVL, retCode cvl.CVLRetCode) {
 	return
 }
 
+// NewTestSession opens a CVL validation session on the host CONFIG_DB namespace.
 func NewTestSession(t *testing.T) *cvl.CVL {
-	c, _ := configDb.NewValidationSession()
+	return NewTestSessionForDB(t, getMDBInstance(hostDBName))
+}
+
+// NewTestSessionForDB opens a CVL validation session on an explicit multi-DB namespace.
+func NewTestSessionForDB(t *testing.T, d *db.DB) *cvl.CVL {
+	c, _ := d.NewValidationSession()
 	t.Cleanup(func() { cvl.ValidationSessClose(c) })
 	return c
 }
@@ -431,6 +454,10 @@ func NewTestSession(t *testing.T) *cvl.CVL {
 func setupTestData(t *testing.T, dbData map[string]interface{}) {
 	loadConfigDB(rclient, dbData)
 	t.Cleanup(func() { unloadConfigDB(rclient, dbData) })
+}
+
+func getMDBInstance(dbName string) *db.DB {
+	return configDb[dbName]
 }
 
 /* ValidateEditConfig with user input in file . */
@@ -445,7 +472,7 @@ func TestValidateEditConfig_CfgFile(t *testing.T) {
 		{filedescription: "ACL_DATA", cfgDataFile: "testdata/aclrule.json", depDataFile: "testdata/acltable.json", retCode: cvl.CVL_SUCCESS},
 	}
 
-	cvSess, _ := NewCvlSession()
+	cvSess, _ := NewCvlSession(getMDBInstance(hostDBName))
 
 	for index, tc := range tests {
 		t.Logf("Running Testcase %d with Description %s", index+1, tc.filedescription)
@@ -490,7 +517,7 @@ func TestValidateEditConfig_CfgStrBuffer(t *testing.T) {
 		retCode         cvl.CVLRetCode
 	}
 
-	cvSess, _ := NewCvlSession()
+	cvSess, _ := NewCvlSession(getMDBInstance(hostDBName))
 
 	tests := []testStruct{}
 
@@ -549,7 +576,7 @@ func TestValidateConfig_CfgStrBuffer(t *testing.T) {
 		tests = append(tests, testStruct{filedescription: modelName, jsonString: json_validate_config_data[index], retCode: cvl.CVL_SUCCESS})
 	}
 
-	cvSess, _ := NewCvlSession()
+	cvSess, _ := NewCvlSession(getMDBInstance(hostDBName))
 
 	for index, tc := range tests {
 		t.Logf("Running Testcase %d with Description %s", index+1, tc.filedescription)
@@ -579,7 +606,7 @@ func TestValidateConfig_CfgFile(t *testing.T) {
 		{filedescription: "Config File - VLAN,ACL,PORTCHANNEL", fileName: "testdata/config_db1.json", retCode: cvl.CVL_SUCCESS},
 	}
 
-	cvSess, _ := NewCvlSession()
+	cvSess, _ := NewCvlSession(getMDBInstance(hostDBName))
 
 	for index, tc := range tests {
 
@@ -600,7 +627,7 @@ func TestValidateConfig_CfgFile(t *testing.T) {
 
 // Validate invalid json data
 func TestValidateConfig_Negative(t *testing.T) {
-	cvSess, _ := NewCvlSession()
+	cvSess, _ := NewCvlSession(getMDBInstance(hostDBName))
 	jsonData := `{
 		"VLANjunk": {
 			"Vlan100": {
@@ -656,7 +683,7 @@ func TestValidateEditConfig_Delete_Semantic_ACLTableReference_Positive(t *testin
 		},
 	}
 
-	cvSess, _ := NewCvlSession()
+	cvSess, _ := NewCvlSession(getMDBInstance(hostDBName))
 
 	cvlErrInfo, err := cvSess.ValidateEditConfig(cfgData)
 
@@ -1617,7 +1644,7 @@ func TestValidateEditConfig_Update_Syntax_DependentData_Negative(t *testing.T) {
 		},
 	}
 
-	cvSess, _ := NewCvlSession()
+	cvSess, _ := NewCvlSession(getMDBInstance(hostDBName))
 
 	cvlErrObj, err := cvSess.ValidateEditConfig(cfgData)
 
@@ -1701,7 +1728,7 @@ func TestValidateEditConfig_Create_Syntax_DependentData_Negative(t *testing.T) {
 		},
 	}
 
-	cvSess, _ := NewCvlSession()
+	cvSess, _ := NewCvlSession(getMDBInstance(hostDBName))
 
 	cvlErrInfo, err := cvSess.ValidateEditConfig(cfgData)
 
@@ -1969,7 +1996,7 @@ func TestValidateEditConfig_Update_Semantic_Positive(t *testing.T) {
 /* API to test edit config with valid syntax. */
 func TestValidateConfig_Semantic_Vlan_Negative(t *testing.T) {
 
-	cvSess, _ := NewCvlSession()
+	cvSess, _ := NewCvlSession(getMDBInstance(hostDBName))
 
 	jsonData := `{
                         "VLAN": {
@@ -2036,7 +2063,7 @@ func TestValidateEditConfig_Update_Syntax_DependentData_Redis_Positive(t *testin
 		},
 	}
 
-	cvSess, _ := NewCvlSession()
+	cvSess, _ := NewCvlSession(getMDBInstance(hostDBName))
 
 	cvlErrInfo, retCode := cvSess.ValidateEditConfig(cfgData)
 
@@ -2088,7 +2115,7 @@ func TestValidateEditConfig_Update_Syntax_DependentData_Invalid_Op_Seq(t *testin
 		},
 	}
 
-	cvSess, _ := NewCvlSession()
+	cvSess, _ := NewCvlSession(getMDBInstance(hostDBName))
 
 	cvlErrInfo, err := cvSess.ValidateEditConfig(cfgData)
 
@@ -2117,7 +2144,7 @@ func TestValidateEditConfig_Create_Syntax_DependentData_Redis_Positive(t *testin
 		},
 	}
 
-	cvSess, _ := NewCvlSession()
+	cvSess, _ := NewCvlSession(getMDBInstance(hostDBName))
 
 	cvlErrInfo, err := cvSess.ValidateEditConfig(cfgData)
 
@@ -2174,7 +2201,7 @@ func TestValidateEditConfig_Delete_Semantic_ACLTableReference_Negative(t *testin
 
 func TestValidateEditConfig_Create_Dependent_CacheData(t *testing.T) {
 
-	cvSess, _ := NewCvlSession()
+	cvSess, _ := NewCvlSession(getMDBInstance(hostDBName))
 
 	//Create ACL rule
 	cfgDataAcl := []cmn.CVLEditConfigData{
@@ -2222,7 +2249,7 @@ func TestValidateEditConfig_Create_Dependent_CacheData(t *testing.T) {
 func TestValidateEditConfig_Create_DepData_In_MultiSess(t *testing.T) {
 
 	//Create ACL rule - Session 1
-	cvSess, _ := NewCvlSession()
+	cvSess, _ := NewCvlSession(getMDBInstance(hostDBName))
 	cfgDataAcl := []cmn.CVLEditConfigData{
 		cmn.CVLEditConfigData{
 			cmn.VALIDATE_ALL,
@@ -2241,7 +2268,7 @@ func TestValidateEditConfig_Create_DepData_In_MultiSess(t *testing.T) {
 	cvl.ValidationSessClose(cvSess)
 
 	//Create ACL rule - Session 2, validation should fail
-	cvSess, _ = NewCvlSession()
+	cvSess, _ = NewCvlSession(getMDBInstance(hostDBName))
 	cfgDataRule := []cmn.CVLEditConfigData{
 		cmn.CVLEditConfigData{
 			cmn.VALIDATE_ALL,
@@ -2448,7 +2475,7 @@ func TestValidateEditConfig_Create_DepData_From_Redis_Negative(t *testing.T) {
 		},
 	}
 
-	cvSess, _ := NewCvlSession()
+	cvSess, _ := NewCvlSession(getMDBInstance(hostDBName))
 
 	cvlErrInfo, err := cvSess.ValidateEditConfig(cfgDataRule)
 
@@ -2758,7 +2785,7 @@ func TestValidateConfig_Repeated_Keys_Positive(t *testing.T) {
 		}
 	}`
 
-	cvSess, _ := NewCvlSession()
+	cvSess, _ := NewCvlSession(getMDBInstance(hostDBName))
 	err := cvSess.ValidateConfig(jsonData)
 
 	if err != cvl.CVL_SUCCESS {
@@ -2782,7 +2809,7 @@ func TestValidateEditConfig_Delete_Entry_Then_Dep_Leafref_Positive(t *testing.T)
 		},
 	})
 
-	cvSess, _ := NewCvlSession()
+	cvSess, _ := NewCvlSession(getMDBInstance(hostDBName))
 
 	cfgDataAcl := []cmn.CVLEditConfigData{
 		cmn.CVLEditConfigData{
@@ -2875,7 +2902,7 @@ func TestServicability_Debug_Trace(t *testing.T) {
 	})
 
 	//Create ACL rule - Session 2
-	cvSess, _ := NewCvlSession()
+	cvSess, _ := NewCvlSession(getMDBInstance(hostDBName))
 	cfgDataRule := []cmn.CVLEditConfigData{
 		cmn.CVLEditConfigData{
 			cmn.VALIDATE_ALL,
@@ -2931,7 +2958,7 @@ func TestValidateEditConfig_Delete_Create_Same_Entry_Positive(t *testing.T) {
 		},
 	})
 
-	cvSess, _ := NewCvlSession()
+	cvSess, _ := NewCvlSession(getMDBInstance(hostDBName))
 
 	cfgDataVlan := []cmn.CVLEditConfigData{
 		cmn.CVLEditConfigData{
@@ -2977,7 +3004,7 @@ func TestValidateEditConfig_Delete_Create_Same_Entry_Positive(t *testing.T) {
 }
 
 func TestValidateStartupConfig_Positive(t *testing.T) {
-	cvSess, _ := NewCvlSession()
+	cvSess, _ := NewCvlSession(getMDBInstance(hostDBName))
 	if cvl.CVL_NOT_IMPLEMENTED != cvSess.ValidateStartupConfig("") {
 		t.Errorf("Not implemented yet.")
 	}
@@ -3018,7 +3045,7 @@ func TestValidateIncrementalConfig_Positive(t *testing.T) {
 	//Prepare data in Redis
 	setupTestData(t, existingDataMap)
 
-	cvSess, _ := NewCvlSession()
+	cvSess, _ := NewCvlSession(getMDBInstance(hostDBName))
 
 	jsonData := `{
 		"VLAN": {
@@ -3052,7 +3079,7 @@ func TestValidateIncrementalConfig_Positive(t *testing.T) {
 
 // Validate key only
 func TestValidateKeys(t *testing.T) {
-	cvSess, _ := NewCvlSession()
+	cvSess, _ := NewCvlSession(getMDBInstance(hostDBName))
 	if cvl.CVL_NOT_IMPLEMENTED != cvSess.ValidateKeys([]string{}) {
 		t.Errorf("Not implemented yet.")
 	}
@@ -3061,7 +3088,7 @@ func TestValidateKeys(t *testing.T) {
 
 // Validate key and data
 func TestValidateKeyData(t *testing.T) {
-	cvSess, _ := NewCvlSession()
+	cvSess, _ := NewCvlSession(getMDBInstance(hostDBName))
 	if cvl.CVL_NOT_IMPLEMENTED != cvSess.ValidateKeyData("", "") {
 		t.Errorf("Not implemented yet.")
 	}
@@ -3070,7 +3097,7 @@ func TestValidateKeyData(t *testing.T) {
 
 // Validate key, field and value
 func TestValidateFields(t *testing.T) {
-	cvSess, _ := NewCvlSession()
+	cvSess, _ := NewCvlSession(getMDBInstance(hostDBName))
 	if cvl.CVL_NOT_IMPLEMENTED != cvSess.ValidateFields("", "", "") {
 		t.Errorf("Not implemented yet.")
 	}
@@ -3352,7 +3379,7 @@ func TestValidateEditConfig_EmptyNode_Positive(t *testing.T) {
 }
 
 func TestSortDepTables(t *testing.T) {
-	cvSess, _ := NewCvlSession()
+	cvSess, _ := NewCvlSession(getMDBInstance(hostDBName))
 
 	result, _ := cvSess.SortDepTables([]string{"PORT", "ACL_RULE", "ACL_TABLE"})
 
@@ -3374,7 +3401,7 @@ func TestSortDepTables(t *testing.T) {
 }
 
 func TestSortDepTablesWithMultiListTargetRaw(t *testing.T) {
-	cvSess, _ := NewCvlSession()
+	cvSess, _ := NewCvlSession(getMDBInstance(hostDBName))
 
 	result, _ := cvSess.SortDepList([]string{"VLAN_SUB_INTERFACE", "OSPFV2_INTERFACE"})
 
@@ -3391,7 +3418,7 @@ func TestSortDepTablesWithMultiListTargetRaw(t *testing.T) {
 }
 
 func TestSortDepTablesWithMultiListTarget(t *testing.T) {
-	cvSess, _ := NewCvlSession()
+	cvSess, _ := NewCvlSession(getMDBInstance(hostDBName))
 
 	result, _ := cvSess.SortDepTables([]string{"VLAN_SUB_INTERFACE", "OSPFV2_INTERFACE"})
 
@@ -3414,7 +3441,7 @@ func TestSortDepTablesWithMultiListTarget(t *testing.T) {
 }
 
 func TestGetOrderedTables(t *testing.T) {
-	cvSess, _ := NewCvlSession()
+	cvSess, _ := NewCvlSession(getMDBInstance(hostDBName))
 
 	result, _ := cvSess.GetOrderedTables("sonic-vlan")
 
@@ -3436,7 +3463,7 @@ func TestGetOrderedTables(t *testing.T) {
 }
 
 func TestGetOrderedDepTables(t *testing.T) {
-	cvSess, _ := NewCvlSession()
+	cvSess, _ := NewCvlSession(getMDBInstance(hostDBName))
 
 	result, _ := cvSess.GetOrderedDepTables("sonic-vlan", "VLAN")
 
@@ -3458,7 +3485,7 @@ func TestGetOrderedDepTables(t *testing.T) {
 }
 
 func TestGetDepTables(t *testing.T) {
-	cvSess, _ := NewCvlSession()
+	cvSess, _ := NewCvlSession(getMDBInstance(hostDBName))
 
 	result, _ := cvSess.GetDepTables("sonic-acl", "ACL_RULE")
 
@@ -3474,7 +3501,7 @@ func TestGetDepTables(t *testing.T) {
 }
 
 func TestDependentOnExtension(t *testing.T) {
-	cvSess, _ := NewCvlSession()
+	cvSess, _ := NewCvlSession(getMDBInstance(hostDBName))
 	defer cvl.ValidationSessClose(cvSess)
 
 	// Test GetDepTables API
@@ -3584,7 +3611,7 @@ func TestGetDepDataForDelete(t *testing.T) {
 		},
 	})
 
-	cvSess, _ := NewCvlSession()
+	cvSess, _ := NewCvlSession(getMDBInstance(hostDBName))
 
 	depEntries := cvSess.GetDepDataForDelete("PORT|Ethernet7")
 
@@ -3962,7 +3989,7 @@ func TestValidationTimeStats(t *testing.T) {
 		return
 	}
 
-	cvSess, _ := NewCvlSession()
+	cvSess, _ := NewCvlSession(getMDBInstance(hostDBName))
 
 	cfgData := []cmn.CVLEditConfigData{
 		cmn.CVLEditConfigData{

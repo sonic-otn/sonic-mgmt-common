@@ -30,7 +30,8 @@ var hKey = "TESTKEY"
 var hValue = map[string]string{"a": "1", "b": "2"}
 
 func TestSetHint(t *testing.T) {
-	cvSess, retCode := NewCvlSession()
+	d := getMDBInstance(hostDBName)
+	cvSess, retCode := NewCvlSession(d)
 	if retCode != cvl.CVL_SUCCESS {
 		t.Fatalf("cvl.ValidationSessOpen() fails e: %v", retCode)
 	}

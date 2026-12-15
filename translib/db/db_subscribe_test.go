@@ -45,6 +45,7 @@ var recvCCClosed bool
 var recvCCNotif bool
 var recvRCNotif bool
 var unknownCCNotif bool
+var hostDBName string = "host"
 
 func newCCDB(dBNum DBNum) (*DB, error) {
 	d, e := NewDB(Options{

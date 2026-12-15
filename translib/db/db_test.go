@@ -29,6 +29,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Azure/sonic-mgmt-common/internal/mdb"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -234,6 +235,7 @@ func TestMain(m *testing.M) {
 
 */
 
+/*
 func TestNewDB(t *testing.T) {
 
 	d, e := NewDB(Options{
@@ -251,6 +253,7 @@ func TestNewDB(t *testing.T) {
 		t.Errorf("DeleteDB() fails e = %v", e)
 	}
 }
+*/
 
 /*
 
@@ -1097,6 +1100,134 @@ func TestTransactionCacheWithDBContentSet(t *testing.T) {
 	if e = d.DeleteDB(); e != nil {
 		t.Errorf("DeleteDB() fails e = %v", e)
 	}
+}
+
+func TestNewDB(t *testing.T) {
+	mdb := make(map[string]string)
+	for _, name := range GetMultiDbNames() {
+		d, e := NewDB(Options{
+			DBNo:               ConfigDB,
+			MDBName:            name,
+			InitIndicator:      "",
+			TableNameSeparator: "|",
+			KeySeparator:       "|",
+			DisableCVLCheck:    true,
+		})
+		if d == nil {
+			t.Errorf("NewDB() fails e = %v", e)
+			continue
+		}
+		mdb[name] = ClientToString(d.client)
+		if e = d.DeleteDB(); e != nil {
+			t.Errorf("DeleteDB() fails e = %v", e)
+		}
+	}
+	for dbName := range mdb {
+		t.Run("Connection_"+dbName, func(t *testing.T) {
+			switch dbName {
+			case "host":
+				if mdb[dbName] != "Redis</var/run/redis/redis.sock db:4>" {
+					t.Error("NewDB() fails in host connection")
+				}
+			case "asic0":
+				if mdb[dbName] != "Redis</var/run/redis0/redis.sock db:4>" {
+					t.Error("NewDB() fails in asic0 connection")
+				}
+			case "asic1":
+				if mdb[dbName] != "Redis</var/run/redis1/redis.sock db:4>" {
+					t.Error("NewDB() fails in asic1 connection")
+				}
+			case "asic2":
+				if mdb[dbName] != "Redis</var/run/redis2/redis.sock db:4>" {
+					t.Error("NewDB() fails in asic2 connection")
+				}
+			case "asic3":
+				if mdb[dbName] != "Redis</var/run/redis3/redis.sock db:4>" {
+					t.Error("NewDB() fails in asic3 connection")
+				}
+			default:
+				t.Errorf("Unexpected database name: %s", dbName)
+			}
+		})
+	}
+}
+
+func TestGetNumAsic(t *testing.T) {
+	got := getNumAsic()
+	if got != NumAsic {
+		t.Errorf("getNumAsic()=%d want NumAsic=%d", got, NumAsic)
+	}
+}
+
+func TestGetMultiDbNames(t *testing.T) {
+	multiDbNames := GetMultiDbNames()
+	if len(multiDbNames) == 0 || multiDbNames[0] != hostDBName {
+		t.Fatalf("GetMultiDbNames()=%v, want %q first", multiDbNames, hostDBName)
+	}
+	if isMultiAsic() {
+		if len(multiDbNames) != NumAsic+1 {
+			t.Errorf("multi-ASIC: GetMultiDbNames len=%d want %d (host + %d asics)",
+				len(multiDbNames), NumAsic+1, NumAsic)
+		}
+		for i := 1; i <= NumAsic; i++ {
+			want := getDbNameBySlotNum(i)
+			if multiDbNames[i] != want {
+				t.Errorf("GetMultiDbNames()[%d]=%q want %q", i, multiDbNames[i], want)
+			}
+		}
+	} else if len(multiDbNames) != 1 {
+		t.Errorf("single-ASIC: GetMultiDbNames()=%v want only host", multiDbNames)
+	}
+}
+
+func TestInitAllDbs(t *testing.T) {
+	initAllDbs()
+}
+
+func TestLoadGlobalDatabase(t *testing.T) {
+	if !isMultiAsic() {
+		t.Skip("multi-ASIC global database layout only")
+	}
+	globalDatabase, _, err := mdb.ConfigPathsForInit(NumAsic, "", "/var/run/redis/sonic-db/database_global.json")
+	if err != nil {
+		t.Fatalf("ConfigPathsForInit: %v", err)
+	}
+	for _, dbName := range GetMultiDbNames() {
+		t.Run("Loading global database on "+dbName, func(t *testing.T) {
+			switch dbName {
+			case "host":
+				if globalDatabase[dbName] != "/var/run/redis/sonic-db/../../redis/sonic-db/database_config.json" {
+					t.Errorf("Error in loading host database %s", dbName)
+				}
+			case "asic0":
+				if globalDatabase[dbName] != "/var/run/redis/sonic-db/../../redis0/sonic-db/database_config.json" {
+					t.Errorf("Error in loading asic0  database %s", dbName)
+				}
+			case "asic1":
+				if globalDatabase[dbName] != "/var/run/redis/sonic-db/../../redis1/sonic-db/database_config.json" {
+					t.Errorf("Error in loading asic1 database %s", dbName)
+				}
+			case "asic2":
+				if globalDatabase[dbName] != "/var/run/redis/sonic-db/../../redis2/sonic-db/database_config.json" {
+					t.Errorf("Error in loading asic2 database %s", dbName)
+				}
+			case "asic3":
+				if globalDatabase[dbName] != "/var/run/redis/sonic-db/../../redis3/sonic-db/database_config.json" {
+					t.Errorf("Error in loading asic3 database %s", dbName)
+				}
+			default:
+				t.Errorf("Unexpected database name: %s", dbName)
+			}
+		})
+	}
+}
+
+func ClientToString(client *redis.Client) string {
+	options := client.Options()
+	addr := options.Addr
+	db := options.DB
+
+	return fmt.Sprintf("Redis<%s db:%d>", addr, db)
 }
 
 func testTransactionCache(t *testing.T, transRun TransRun) {

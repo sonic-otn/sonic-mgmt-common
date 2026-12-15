@@ -22,6 +22,7 @@ package cvl
 import (
 	"errors"
 
+	"github.com/Azure/sonic-mgmt-common/cvl/internal/util"
 	"github.com/go-redis/redis/v7"
 )
 
@@ -34,6 +35,25 @@ func RunLua(name string, args ...interface{}) (interface{}, error) {
 		return nil, errors.New("unknown script: " + name)
 	}
 	return script.Run(redisClient, []string{}, args...).Result()
+}
+
+// RunLuaForMDB runs a named script ("count_entries" or "filter_entries") on the
+// CONFIG_DB instance for mdbName. The Redis client stays inside CVL
+// (go-redis v7); callers pass only the namespace.
+func RunLuaForMDB(mdbName string, name string, args ...interface{}) (interface{}, error) {
+	script, ok := luaScripts[name]
+	if !ok || script == nil {
+		return nil, errors.New("unknown script: " + name)
+	}
+	if mdbName == "" {
+		mdbName = "host"
+	}
+	client := util.NewDbClient("CONFIG_DB." + mdbName)
+	if client == nil {
+		return nil, errors.New("RunLua: redis client is nil")
+	}
+	defer client.Close()
+	return script.Run(client, []string{}, args...).Result()
 }
 
 // Redis server side script

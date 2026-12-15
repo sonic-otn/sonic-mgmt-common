@@ -104,6 +104,7 @@ package db
 import (
 	"context"
 	"fmt"
+	"os"
 	"strconv"
 
 	"errors"
@@ -112,21 +113,56 @@ import (
 
 	"github.com/Azure/sonic-mgmt-common/cvl"
 	cmn "github.com/Azure/sonic-mgmt-common/cvl/common"
+	"github.com/Azure/sonic-mgmt-common/internal/mdb"
 	"github.com/Azure/sonic-mgmt-common/translib/tlerr"
 	"github.com/golang/glog"
 	"github.com/redis/go-redis/v9"
 )
 
-const (
+var (
 	DefaultRedisUNIXSocket  string = "/var/run/redis/redis.sock"
 	DefaultRedisLocalTCPEP  string = "localhost:6379"
 	DefaultRedisRemoteTCPEP string = "127.0.0.1:6379"
 	DefaultRedisUNIXNetwork string = "unix"
 	DefaultRedisTCPNetwork  string = "tcp"
+	DefaultAsicConfFilePath        = mdb.DefaultAsicConfPath
+	DefaultGlobalDbFilePath        = "/var/run/redis/sonic-db/database_global.json"
+	NumAsic                        = 1
+	GlobalKeySeperator             = ""
 )
 
 func init() {
-	dbConfigInit()
+	initAllDbs()
+}
+
+func initAllDbs() {
+	if os.Getenv("REDIS_LOCAL_TCP_EP") != "" {
+		DefaultRedisLocalTCPEP = os.Getenv("REDIS_LOCAL_TCP_EP")
+	}
+
+	dbConfigPath := "/var/run/redis/sonic-db/database_config.json"
+	if path, ok := os.LookupEnv("DB_CONFIG_PATH"); ok {
+		dbConfigPath = path
+	}
+
+	if path, ok := os.LookupEnv("ASIC_CONFIG_PATH"); ok {
+		DefaultAsicConfFilePath = path
+	}
+
+	if path, ok := os.LookupEnv("DB_GLOBAL_CONFIG_PATH"); ok {
+		DefaultGlobalDbFilePath = path
+	}
+
+	NumAsic = getNumAsic()
+
+	paths, keySep, err := mdb.ConfigPathsForInit(NumAsic, dbConfigPath, DefaultGlobalDbFilePath)
+	if err != nil {
+		assert(err)
+	}
+	GlobalKeySeperator = keySep
+	for namespace, path := range paths {
+		dbConfigInit(path, namespace)
+	}
 }
 
 // DBNum type indicates the type of DB (Eg: ConfigDB, ApplDB, ...).
@@ -160,9 +196,20 @@ func (dbNo DBNum) ID() int {
 	return getDbId(name)
 }
 
+// IDForMDB returns the redis db id for this DBNum in the given namespace.
+func (dbNo DBNum) IDForMDB(MDBName string) int {
+	name := getDBInstName(dbNo)
+	if len(name) == 0 {
+		panic("Invalid DBNum " + fmt.Sprintf("%d", dbNo))
+	}
+	name = name + "." + MDBName
+	return getDbId(name)
+}
+
 // Options gives parameters for opening the redis client.
 type Options struct {
 	DBNo               DBNum
+	MDBName            string
 	InitIndicator      string
 	TableNameSeparator string //Overriden by the DB config file's separator.
 	KeySeparator       string //Overriden by the DB config file's separator.
@@ -320,10 +367,41 @@ type DB struct {
 	onCReg dbOnChangeReg // holds OnChange enabled table names
 
 	// PubSubRpc
-	rPubSub *redis.PubSub
-
+	rPubSub        *redis.PubSub
+	txValidateOnly bool
+	txSkipCVL      bool
 	// Non-Session Config DB Lock acquired
 	configDBLocked bool
+}
+
+func (d *DB) SetValidateOnly(v bool) {
+	d.txValidateOnly = v
+	if !v {
+		d.txCmds = d.txCmds[:0]
+		d.cvlEditConfigData = d.cvlEditConfigData[:0]
+		d.txTsEntryMap = make(map[string]map[string]Value)
+		d.txTsEntryHGetAll = make(map[string]map[string]Value)
+
+		//Reset CVL Session to flush stale libyang tree
+		if d.cv != nil {
+			if ret := cvl.ValidationSessClose(d.cv); ret != cvl.CVL_SUCCESS {
+				glog.Errorf("SetValidateOnly: error closing CVL session: %v", cvl.GetErrorString(ret))
+			}
+			d.cv = nil
+		}
+		var e error
+		if d.cv, e = d.NewValidationSession(); e != nil {
+			glog.Errorf("SetValidateOnly: error reopening CVL Session: %v", e)
+		}
+	}
+
+}
+
+func (d *DB) SetSkipCVL(v bool) {
+	d.txSkipCVL = v
+}
+func (d *DB) GetTxValidateOnly() bool {
+	return d.txValidateOnly
 }
 
 func (d DB) String() string {
@@ -394,10 +472,34 @@ func GetdbNameToIndex(dbName string) DBNum {
 	return dbIndex
 }
 
-// NewDB is the factory method to create new DB's.
+// redisClientForDB returns a Redis client for the given DB options.
+// Non-host namespaces (e.g. asic1) must not use the process-wide RCM pool,
+// which is created at init with MDBName "host" only.
+func redisClientForDB(opt Options) *redis.Client {
+	if opt.MDBName == "" {
+		opt.MDBName = "host"
+	}
+	if opt.ForceNewRedisConnection || opt.MDBName != "host" {
+		return TransactionalRedisClientWithOpts(adjustRedisOpts(&opt))
+	}
+	return RedisClient(opt.DBNo)
+}
+
+// RedisClientForOptions returns a Redis client for the given DB options (multi-DB aware).
+// Used by transformer unit tests to load per-namespace DB state.
+func RedisClientForOptions(opt Options) *redis.Client {
+	return redisClientForDB(opt)
+}
+
+// NewDB for Multi Asic
 func NewDB(opt Options) (*DB, error) {
 
 	var e error
+
+	// Default to the host namespace so d.Opts.MDBName is never empty.
+	if opt.MDBName == "" {
+		opt.MDBName = "host"
+	}
 
 	if glog.V(3) {
 		glog.Info("NewDB: Begin: opt: ", opt)
@@ -408,12 +510,7 @@ func NewDB(opt Options) (*DB, error) {
 	var dur time.Duration
 	now = time.Now()
 
-	var rc *redis.Client
-	if opt.ForceNewRedisConnection {
-		rc = TransactionalRedisClient(opt.DBNo)
-	} else {
-		rc = RedisClient(opt.DBNo)
-	}
+	rc := redisClientForDB(opt)
 
 	d := DB{
 		client:            rc,
@@ -524,7 +621,7 @@ func NewDB(opt Options) (*DB, error) {
 	if opt.DBNo == ConfigDB && !opt.IsSession &&
 		!opt.IsWriteDisabled && !opt.ConfigDBLazyLock {
 
-		if e = ConfigDBTryLock(noSessionToken); e != nil {
+		if e = ConfigDBTryLock(noSessionToken, opt.MDBName); e != nil {
 			glog.Errorf("NewDB: ConfigDB possibly locked: %s", e)
 			CloseRedisClient(d.client)
 			goto NewDBExit
@@ -565,7 +662,7 @@ func (d *DB) DeleteDB() error {
 
 	// Release the ConfigDB Lock if we placed on in NewDB()
 	if d.configDBLocked {
-		ConfigDBUnlock(noSessionToken)
+		ConfigDBUnlock(noSessionToken, d.Opts.MDBName)
 		d.configDBLocked = false
 	}
 
@@ -1014,6 +1111,12 @@ func (d *DB) doCVL(ts *TableSpec, cvlOps []cmn.CVLOperation, key Key, vals []Val
 		goto doCVLExit
 	}
 
+	if d.txSkipCVL {
+		if glog.V(3) {
+			glog.Info("doCVL: txSkipCVL=true, skipping CVL for Phase 2")
+		}
+		goto doCVLExit
+	}
 	if len(cvlOps) != len(vals) {
 		glog.Error("doCVL: Incorrect arguments len(cvlOps) != len(vals)")
 		e = errors.New("CVL Incorrect args")
@@ -1099,7 +1202,7 @@ func (d *DB) doWrite(ts *TableSpec, op _txOp, k Key, val interface{}) error {
 	}
 
 	if d.Opts.DBNo == ConfigDB && !d.Opts.IsSession && !d.configDBLocked {
-		if e = ConfigDBTryLock(noSessionToken); e != nil {
+		if e = ConfigDBTryLock(noSessionToken, d.Opts.MDBName); e != nil {
 			glog.Errorf("doWrite: ConfigDB possibly locked: %s", e)
 			goto doWriteExit
 		}
@@ -1240,6 +1343,12 @@ func (d *DB) doWrite(ts *TableSpec, op _txOp, k Key, val interface{}) error {
 	}
 
 	if e != nil {
+		goto doWriteExit
+	}
+	if d.txValidateOnly {
+		if glog.V(3) {
+			glog.Info("doWrite: txValidateOnly=true, skipping Redis write for key: ", key)
+		}
 		goto doWriteExit
 	}
 
@@ -1879,7 +1988,8 @@ CommitTxExit:
 	d.cvlEditConfigData = d.cvlEditConfigData[:0]
 	d.txTsEntryMap = make(map[string]map[string]Value)
 	d.txTsEntryHGetAll = make(map[string]map[string]Value)
-
+	d.txValidateOnly = false
+	d.txSkipCVL = false
 	//Close CVL session
 	if d.cv != nil {
 		if ret := cvl.ValidationSessClose(d.cv); ret != cvl.CVL_SUCCESS {
@@ -1941,7 +2051,8 @@ AbortTxExit:
 	d.cvlEditConfigData = d.cvlEditConfigData[:0]
 	d.txTsEntryMap = make(map[string]map[string]Value)
 	d.txTsEntryHGetAll = make(map[string]map[string]Value)
-
+	d.txValidateOnly = false
+	d.txSkipCVL = false
 	//Close CVL session
 	if d.cv != nil {
 		if ret := cvl.ValidationSessClose(d.cv); ret != cvl.CVL_SUCCESS {
