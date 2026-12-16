@@ -16,3 +16,7 @@ SONICYANG_IMPORTS += sonic-vrf.yang
 SONICYANG_IMPORTS += sonic-channel-monitor.yang 
 SONICYANG_IMPORTS += sonic-optical-amplifier.yang 
 SONICYANG_IMPORTS += sonic-optical-attenuator.yang
+SONICYANG_IMPORTS += sonic-platform-oc.yang
+SONICYANG_IMPORTS += sonic-platform-transceiver.yang
+SONICYANG_IMPORTS += sonic-telemetry-client.yang
+SONICYANG_IMPORTS += sonic-telemetry-config.yang
